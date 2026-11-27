@@ -1,0 +1,755 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { eq } from 'drizzle-orm';
+import { db } from '@/db/index.ts';
+import { invalidatePublicPostCaches } from '@/db/queries.ts';
+import { posts, users } from '@/db/schema.ts';
+import {
+  BLOG_CATEGORIES,
+  LOCAL_ASSET_R2_KEYS,
+  type BlogCategory,
+} from './constants';
+import {
+  detectImageContentType,
+  putDeterministicObjectToR2,
+  type R2VerificationResult,
+  verifyR2Connection,
+} from './r2';
+
+export interface R2ImageAuditSummary {
+  verification: R2VerificationResult;
+  localAssetsTotal: number;
+  usersTotal: number;
+  usersWithLocalOrBase64Images: number;
+  usersWithR2Images: number;
+  usersWithSvgAvatars: number;
+  postsTotal: number;
+  postsWithLocalOrBase64Covers: number;
+  postsWithInlineLocalOrBase64Images: number;
+  postsWithR2Covers: number;
+  categoryBreakdown: Record<string, number>;
+}
+
+export interface R2MigrationReport {
+  ok: boolean;
+  verification: R2VerificationResult;
+  usedMediaBaseUrl: string;
+  warning?: string;
+  localAssetsTotal: number;
+  localAssetsUploaded: number;
+  localAssetsAlreadyInR2: number;
+  usersScanned: number;
+  usersUpdated: number;
+  userPhotosMigrated: number;
+  userBannersMigrated: number;
+  postsScanned: number;
+  postsUpdated: number;
+  postCoversMigrated: number;
+  inlineImagesMigrated: number;
+  svgAvatarsPreserved: number;
+}
+
+export interface CategoryMigrationReport {
+  postsScanned: number;
+  postsUpdated: number;
+  changes: Array<{
+    postId: number;
+    title: string;
+    fromCategory: string;
+    toCategory: BlogCategory;
+  }>;
+  categoryBreakdown: Record<string, number>;
+}
+
+const DATA_IMAGE_REGEX =
+  /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i;
+
+function isR2ManagedUrl(url: string, publicBaseUrl: string | null): boolean {
+  if (!url) return false;
+  if (url.startsWith('/api/media/')) return true;
+  if (publicBaseUrl && url.startsWith(publicBaseUrl.replace(/\/$/, '') + '/')) {
+    return true;
+  }
+  return false;
+}
+
+function isLocalStaticAssetUrl(url: string): boolean {
+  return url.startsWith('/images/') || url.startsWith('/assets/');
+}
+
+function isBase64RasterImageUrl(url: string): boolean {
+  return DATA_IMAGE_REGEX.test(url.trim());
+}
+
+function sha256Short(bytes: Uint8Array): string {
+  return crypto.createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+}
+
+async function readLocalPublicFileBytes(
+  localPath: string,
+  appBaseUrl?: string
+): Promise<Uint8Array | null> {
+  const normalized = localPath.split('?')[0].split('#')[0].trim();
+  if (!normalized.startsWith('/')) return null;
+
+  const publicRoot = path.resolve(process.cwd(), 'public');
+  const resolved = path.resolve(publicRoot, normalized.replace(/^\/+/, ''));
+  if (!resolved.startsWith(publicRoot + path.sep)) {
+    return null;
+  }
+
+  try {
+    const buf = await fs.readFile(resolved);
+    return new Uint8Array(buf);
+  } catch {
+    if (appBaseUrl && /^https?:\/\//i.test(appBaseUrl)) {
+      try {
+        const res = await fetch(`${appBaseUrl.replace(/\/$/, '')}${normalized}`, {
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.ok) {
+          return new Uint8Array(await res.arrayBuffer());
+        }
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+function buildTargetR2Url(key: string, targetBaseUrl: string): string {
+  const cleanBase = targetBaseUrl.replace(/\/$/, '');
+  return `${cleanBase}/${key}`;
+}
+
+export async function auditR2AndImages(): Promise<R2ImageAuditSummary> {
+  const verification = await verifyR2Connection();
+  const publicBase = verification.config.publicBaseUrl;
+
+  const [allUsers, allPosts] = await Promise.all([
+    db
+      .select({
+        id: users.id,
+        photoUrl: users.photoUrl,
+        bannerUrl: users.bannerUrl,
+      })
+      .from(users),
+    db
+      .select({
+        id: posts.id,
+        coverImage: posts.coverImage,
+        contentHtml: posts.contentHtml,
+        category: posts.category,
+      })
+      .from(posts),
+  ]);
+
+  let usersWithLocalOrBase64Images = 0;
+  let usersWithR2Images = 0;
+  let usersWithSvgAvatars = 0;
+
+  for (const u of allUsers) {
+    const p = (u.photoUrl || '').trim();
+    const b = (u.bannerUrl || '').trim();
+    if (
+      isLocalStaticAssetUrl(p) ||
+      isBase64RasterImageUrl(p) ||
+      isLocalStaticAssetUrl(b) ||
+      isBase64RasterImageUrl(b)
+    ) {
+      usersWithLocalOrBase64Images++;
+    }
+    if (isR2ManagedUrl(p, publicBase) || isR2ManagedUrl(b, publicBase)) {
+      usersWithR2Images++;
+    }
+    if (p.startsWith('data:image/svg+xml;')) {
+      usersWithSvgAvatars++;
+    }
+  }
+
+  let postsWithLocalOrBase64Covers = 0;
+  let postsWithInlineLocalOrBase64Images = 0;
+  let postsWithR2Covers = 0;
+  const categoryBreakdown: Record<string, number> = {};
+
+  for (const post of allPosts) {
+    categoryBreakdown[post.category] = (categoryBreakdown[post.category] || 0) + 1;
+    const c = (post.coverImage || '').trim();
+    if (isLocalStaticAssetUrl(c) || isBase64RasterImageUrl(c)) {
+      postsWithLocalOrBase64Covers++;
+    } else if (isR2ManagedUrl(c, publicBase)) {
+      postsWithR2Covers++;
+    }
+
+    const htmlMatches = (post.contentHtml || '').matchAll(
+      /<img\b[^>]*\bsrc=(["'])([^"']+)\1/gi
+    );
+    for (const m of htmlMatches) {
+      const src = (m[2] || '').trim();
+      if (isLocalStaticAssetUrl(src) || isBase64RasterImageUrl(src)) {
+        postsWithInlineLocalOrBase64Images++;
+        break;
+      }
+    }
+  }
+
+  return {
+    verification,
+    localAssetsTotal: Object.keys(LOCAL_ASSET_R2_KEYS).length,
+    usersTotal: allUsers.length,
+    usersWithLocalOrBase64Images,
+    usersWithR2Images,
+    usersWithSvgAvatars,
+    postsTotal: allPosts.length,
+    postsWithLocalOrBase64Covers,
+    postsWithInlineLocalOrBase64Images,
+    postsWithR2Covers,
+    categoryBreakdown,
+  };
+}
+
+export async function migrateAllImagesToR2(options?: {
+  appBaseUrl?: string;
+  skipIfExists?: boolean;
+}): Promise<R2MigrationReport> {
+  const verification = await verifyR2Connection();
+  if (!verification.ok || !verification.writeOk || !verification.readOk) {
+    return {
+      ok: false,
+      verification,
+      usedMediaBaseUrl: '/api/media',
+      warning: verification.error || 'R2 connection check failed.',
+      localAssetsTotal: Object.keys(LOCAL_ASSET_R2_KEYS).length,
+      localAssetsUploaded: 0,
+      localAssetsAlreadyInR2: 0,
+      usersScanned: 0,
+      usersUpdated: 0,
+      userPhotosMigrated: 0,
+      userBannersMigrated: 0,
+      postsScanned: 0,
+      postsUpdated: 0,
+      postCoversMigrated: 0,
+      inlineImagesMigrated: 0,
+      svgAvatarsPreserved: 0,
+    };
+  }
+
+  const usePublicCdn =
+    Boolean(verification.config.publicBaseUrl) && verification.publicUrlOk === true;
+  const usedMediaBaseUrl = usePublicCdn
+    ? verification.config.publicBaseUrl!
+    : '/api/media';
+  const warning =
+    verification.config.publicBaseUrl && verification.publicUrlOk === false
+      ? `R2_PUBLIC_URL returned HTTP ${verification.publicUrlStatus ?? 'error'} on public fetch; migrated URLs use /api/media/* proxy until public bucket access is enabled.`
+      : undefined;
+
+  const skipIfExists = options?.skipIfExists ?? true;
+  const urlMap = new Map<string, string>();
+
+  let localAssetsUploaded = 0;
+  let localAssetsAlreadyInR2 = 0;
+
+  // 1. Migrate all static public assets into deterministic R2 keys
+  for (const [localPath, r2Key] of Object.entries(LOCAL_ASSET_R2_KEYS)) {
+    const bytes = await readLocalPublicFileBytes(localPath, options?.appBaseUrl);
+    if (!bytes) continue;
+    const detected = detectImageContentType(bytes);
+    if (!detected) continue;
+
+    const putRes = await putDeterministicObjectToR2({
+      key: r2Key,
+      bytes,
+      contentType: detected.contentType,
+      skipIfExists,
+    });
+    if (putRes.uploaded) localAssetsUploaded++;
+    else localAssetsAlreadyInR2++;
+
+    urlMap.set(localPath, buildTargetR2Url(r2Key, usedMediaBaseUrl));
+  }
+
+  async function migrateImageSource(
+    rawSrc: string,
+    folder: 'avatars' | 'banners' | 'covers' | 'inline',
+    idPrefix: string
+  ): Promise<string | null> {
+    const trimmed = (rawSrc || '').trim();
+    if (!trimmed) return null;
+
+    const mapped = urlMap.get(trimmed);
+    if (mapped) return mapped;
+
+    // Normalize existing /api/media/<key> or R2_PUBLIC_URL/<key> if needed
+    if (trimmed.startsWith('/api/media/')) {
+      const key = trimmed.slice('/api/media/'.length);
+      const target = buildTargetR2Url(key, usedMediaBaseUrl);
+      return target !== trimmed ? target : null;
+    }
+    if (
+      verification.config.publicBaseUrl &&
+      trimmed.startsWith(verification.config.publicBaseUrl + '/') &&
+      !usePublicCdn
+    ) {
+      const key = trimmed.slice((verification.config.publicBaseUrl + '/').length);
+      return `/api/media/${key}`;
+    }
+
+    // Local path not in static preset map
+    if (isLocalStaticAssetUrl(trimmed)) {
+      const bytes = await readLocalPublicFileBytes(trimmed, options?.appBaseUrl);
+      if (!bytes) return null;
+      const detected = detectImageContentType(bytes);
+      if (!detected) return null;
+      const key = `${folder}/migrated-${sha256Short(bytes)}.${detected.ext}`;
+      await putDeterministicObjectToR2({
+        key,
+        bytes,
+        contentType: detected.contentType,
+        skipIfExists,
+      });
+      const finalUrl = buildTargetR2Url(key, usedMediaBaseUrl);
+      urlMap.set(trimmed, finalUrl);
+      return finalUrl;
+    }
+
+    // Legacy Base64 raster image data URI
+    const base64Match = DATA_IMAGE_REGEX.exec(trimmed);
+    if (base64Match) {
+      const base64Payload = base64Match[2].replace(/\s+/g, '');
+      const buf = Buffer.from(base64Payload, 'base64');
+      const bytes = new Uint8Array(buf);
+      const detected = detectImageContentType(bytes);
+      if (!detected) return null;
+      const key = `${folder}/${idPrefix}-${sha256Short(bytes)}.${detected.ext}`;
+      await putDeterministicObjectToR2({
+        key,
+        bytes,
+        contentType: detected.contentType,
+        skipIfExists,
+      });
+      const finalUrl = buildTargetR2Url(key, usedMediaBaseUrl);
+      urlMap.set(trimmed, finalUrl);
+      return finalUrl;
+    }
+
+    return null;
+  }
+
+  // 2. Migrate user avatars & banners
+  const allUsers = await db
+    .select({
+      id: users.id,
+      photoUrl: users.photoUrl,
+      bannerUrl: users.bannerUrl,
+    })
+    .from(users);
+
+  let usersUpdated = 0;
+  let userPhotosMigrated = 0;
+  let userBannersMigrated = 0;
+  let svgAvatarsPreserved = 0;
+
+  for (const userRow of allUsers) {
+    const updates: { photoUrl?: string; bannerUrl?: string } = {};
+    const currentPhoto = (userRow.photoUrl || '').trim();
+    const currentBanner = (userRow.bannerUrl || '').trim();
+
+    if (currentPhoto.startsWith('data:image/svg+xml;')) {
+      svgAvatarsPreserved++;
+    } else if (currentPhoto) {
+      const nextPhoto = await migrateImageSource(
+        currentPhoto,
+        'avatars',
+        `u${userRow.id}`
+      );
+      if (nextPhoto && nextPhoto !== currentPhoto) {
+        updates.photoUrl = nextPhoto;
+        userPhotosMigrated++;
+      }
+    }
+
+    if (currentBanner) {
+      const nextBanner = await migrateImageSource(
+        currentBanner,
+        'banners',
+        `u${userRow.id}`
+      );
+      if (nextBanner && nextBanner !== currentBanner) {
+        updates.bannerUrl = nextBanner;
+        userBannersMigrated++;
+      }
+    }
+
+    if (updates.photoUrl !== undefined || updates.bannerUrl !== undefined) {
+      await db
+        .update(users)
+        .set({ ...updates, updatedAt: new Date() })
+        .where(eq(users.id, userRow.id));
+      usersUpdated++;
+    }
+  }
+
+  // 3. Migrate post covers and inline <img> sources
+  const allPosts = await db
+    .select({
+      id: posts.id,
+      coverImage: posts.coverImage,
+      contentHtml: posts.contentHtml,
+    })
+    .from(posts);
+
+  let postsUpdated = 0;
+  let postCoversMigrated = 0;
+  let inlineImagesMigrated = 0;
+
+  for (const postRow of allPosts) {
+    const updates: { coverImage?: string; contentHtml?: string } = {};
+    const currentCover = (postRow.coverImage || '').trim();
+
+    if (currentCover) {
+      const nextCover = await migrateImageSource(
+        currentCover,
+        'covers',
+        `p${postRow.id}`
+      );
+      if (nextCover && nextCover !== currentCover) {
+        updates.coverImage = nextCover;
+        postCoversMigrated++;
+      }
+    }
+
+    const html = postRow.contentHtml || '';
+    if (html.includes('<img')) {
+      const matches = [...html.matchAll(/(<img\b[^>]*\bsrc=)(["'])([^"']+)\2/gi)];
+      if (matches.length > 0) {
+        let nextHtml = html;
+        let htmlChanged = false;
+        for (const m of matches) {
+          const fullSrc = (m[3] || '').trim();
+          const migrated = await migrateImageSource(fullSrc, 'inline', `p${postRow.id}`);
+          if (migrated && migrated !== fullSrc) {
+            nextHtml = nextHtml.split(m[0]).join(`${m[1]}${m[2]}${migrated}${m[2]}`);
+            inlineImagesMigrated++;
+            htmlChanged = true;
+          }
+        }
+        if (htmlChanged) {
+          updates.contentHtml = nextHtml;
+        }
+      }
+    }
+
+    if (updates.coverImage !== undefined || updates.contentHtml !== undefined) {
+      await db
+        .update(posts)
+        .set({ ...updates, updatedAt: new Date() })
+        .where(eq(posts.id, postRow.id));
+      postsUpdated++;
+    }
+  }
+
+  invalidatePublicPostCaches();
+
+  return {
+    ok: true,
+    verification,
+    usedMediaBaseUrl,
+    warning,
+    localAssetsTotal: Object.keys(LOCAL_ASSET_R2_KEYS).length,
+    localAssetsUploaded,
+    localAssetsAlreadyInR2,
+    usersScanned: allUsers.length,
+    usersUpdated,
+    userPhotosMigrated,
+    userBannersMigrated,
+    postsScanned: allPosts.length,
+    postsUpdated,
+    postCoversMigrated,
+    inlineImagesMigrated,
+    svgAvatarsPreserved,
+  };
+}
+
+const CATEGORY_KEYWORD_RULES: Array<{ category: BlogCategory; keywords: string[] }> = [
+  {
+    category: 'Technology',
+    keywords: [
+      'css-in-js',
+      'oncss',
+      'javascript',
+      'typescript',
+      'nextjs',
+      'react',
+      'frontend',
+      'web-vitals',
+      'layout shift',
+      'web fonts',
+      'totp',
+      'two-factor',
+      'mfa',
+      'slug',
+      'seo',
+      'ai ',
+      'artificial intelligence',
+      'machine learning',
+      'cloud',
+      'software',
+      'browser',
+    ],
+  },
+  {
+    category: 'Engineering',
+    keywords: [
+      'idempotency',
+      'postgres',
+      'postgresql',
+      'sql',
+      'indexing',
+      'connection pooling',
+      'edge workers',
+      'serverless',
+      'latency',
+      'csrf',
+      'authentication',
+      'security',
+      'permission',
+      'postmortem',
+      'incident',
+      'distributed',
+      'backend',
+      'api',
+      'architecture',
+    ],
+  },
+  {
+    category: 'Design',
+    keywords: [
+      'typography',
+      'design-systems',
+      'paper canvas',
+      'dark-mode',
+      'dark mode',
+      'color contrast',
+      'accessibility',
+      'keyboard',
+      'dropdown',
+      'modal',
+      'print periodical',
+      'editorial',
+      'ui',
+      'ux',
+      'layout',
+    ],
+  },
+  {
+    category: 'Architecture',
+    keywords: [
+      'timber',
+      'concrete',
+      'masonry',
+      'courtyard',
+      'urbanism',
+      'building',
+      'moisture',
+      'acoustic',
+      'spatial',
+      'travertine',
+    ],
+  },
+  {
+    category: 'Science',
+    keywords: [
+      'reproducible',
+      'lab pipeline',
+      'passive cooling',
+      'uncertainty interval',
+      'statistics',
+      'calibration',
+      'sensor',
+      'telemetry',
+      'weather',
+      'physics',
+      'biology',
+      'climate',
+      'instrumentation',
+      'optics',
+    ],
+  },
+  {
+    category: 'Business',
+    keywords: [
+      'design critique',
+      'shipping',
+      'product',
+      'design-ops',
+      'startup',
+      'business',
+      'revenue',
+      'pricing',
+      'strategy',
+      'leadership',
+      'management',
+      'marketing',
+      'economics',
+    ],
+  },
+  {
+    category: 'Productivity',
+    keywords: [
+      'notebook',
+      'tactile',
+      'afternoon focus',
+      'deep work',
+      'quiet workspace',
+      'workspace',
+      'habit',
+      'workflow',
+      'time management',
+      'productivity',
+    ],
+  },
+  {
+    category: 'Culture',
+    keywords: [
+      'bookshop',
+      'third space',
+      'ceramic',
+      'studio',
+      'independent publication',
+      'reader trust',
+      'cities',
+      'art',
+      'music',
+      'film',
+      'history',
+      'society',
+    ],
+  },
+  {
+    category: 'Lifestyle',
+    keywords: [
+      'travel',
+      'wellness',
+      'health',
+      'fitness',
+      'food',
+      'cooking',
+      'recipe',
+      'home',
+      'minimalist living',
+      'mindfulness',
+    ],
+  },
+  {
+    category: 'Essays',
+    keywords: [
+      'editing your own drafts',
+      'cutting fluff',
+      'writing',
+      'storytelling',
+      'reflection',
+      'opinion',
+      'essay',
+    ],
+  },
+];
+
+export function classifyPostCategory(input: {
+  title: string;
+  subtitle?: string;
+  tags?: string[];
+  currentCategory?: string;
+}): BlogCategory {
+  const haystack = `${input.title} ${input.subtitle || ''} ${(input.tags || []).join(' ')}`.toLowerCase();
+
+  // Architectural buildings take precedence over generic "architecture" software keyword
+  if (
+    /\b(timber|masonry|courtyard|historic|moisture|urbanism|building)\b/.test(
+      haystack
+    )
+  ) {
+    return 'Architecture';
+  }
+
+  let bestCategory: BlogCategory | null = null;
+  let bestScore = 0;
+
+  for (const rule of CATEGORY_KEYWORD_RULES) {
+    let score = 0;
+    for (const kw of rule.keywords) {
+      if (haystack.includes(kw)) {
+        score += kw.includes(' ') || kw.includes('-') ? 3 : 2;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestCategory = rule.category;
+    }
+  }
+
+  if (bestCategory && bestScore >= 2) {
+    return bestCategory;
+  }
+
+  if (
+    input.currentCategory &&
+    (BLOG_CATEGORIES as readonly string[]).includes(input.currentCategory)
+  ) {
+    return input.currentCategory as BlogCategory;
+  }
+
+  return 'Essays';
+}
+
+export async function reclassifyAllPostCategories(): Promise<CategoryMigrationReport> {
+  const allPosts = await db
+    .select({
+      id: posts.id,
+      title: posts.title,
+      subtitle: posts.subtitle,
+      tags: posts.tags,
+      category: posts.category,
+    })
+    .from(posts);
+
+  const changes: CategoryMigrationReport['changes'] = [];
+  const categoryBreakdown: Record<string, number> = {};
+  for (const cat of BLOG_CATEGORIES) categoryBreakdown[cat] = 0;
+
+  for (const post of allPosts) {
+    const nextCategory = classifyPostCategory({
+      title: post.title,
+      subtitle: post.subtitle,
+      tags: Array.isArray(post.tags) ? post.tags : [],
+      currentCategory: post.category,
+    });
+
+    categoryBreakdown[nextCategory] = (categoryBreakdown[nextCategory] || 0) + 1;
+
+    if (post.category !== nextCategory) {
+      await db
+        .update(posts)
+        .set({ category: nextCategory, updatedAt: new Date() })
+        .where(eq(posts.id, post.id));
+
+      changes.push({
+        postId: post.id,
+        title: post.title,
+        fromCategory: post.category,
+        toCategory: nextCategory,
+      });
+    }
+  }
+
+  invalidatePublicPostCaches();
+
+  return {
+    postsScanned: allPosts.length,
+    postsUpdated: changes.length,
+    changes,
+    categoryBreakdown,
+  };
+}

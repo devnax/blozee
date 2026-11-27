@@ -1,0 +1,2860 @@
+'use client';
+
+import {
+  BarChart2,
+  Briefcase,
+  CalendarClock,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Columns2,
+  FileText,
+  FileUp,
+  Globe,
+  GraduationCap,
+  HelpCircle,
+  ImagePlus,
+  LayoutGrid,
+  ListCollapse,
+  Loader2,
+  Lock,
+  MessageSquareText,
+  Music,
+  Pencil,
+  PieChart,
+  Plus,
+  Send,
+  ShoppingBag,
+  Tag,
+  Trash2,
+  Upload,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useApp } from '@/components/AppProviders';
+import ImageEditorModal from '@/components/ImageEditorModal';
+import { ProductCarouselBlock } from '@/components/PostTemplateRenderer';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
+import type { PostTemplateType, PostVisibility } from '@/lib/constants';
+import { markdownToHtml } from '@/lib/markdown';
+import {
+  extractHashtagsFromText,
+  extractMentionsFromText,
+  uploadImageToR2,
+  uploadMediaFileToServer,
+} from '@/lib/sanitize';
+import type {
+  BlogPost,
+  FollowConnectionUser,
+  JobPostData,
+  PostAudioItem,
+  PostChartData,
+  PostChartType,
+  PostComparisonItem,
+  PostDocumentItem,
+  PostMediaItem,
+  PostMediaLayout,
+  PostQaItem,
+  PostQuizData,
+  PostTemplateData,
+  ProductItem,
+} from '@/lib/types';
+
+export interface ComposerTopicPayload {
+  title: string;
+  contentHtml: string;
+  templateType: PostTemplateType;
+  templateData: PostTemplateData;
+}
+
+export interface EmbeddedComposerValue {
+  bodyText: string;
+  templateType: PostTemplateType;
+  templateData: PostTemplateData;
+}
+
+interface InlinePostComposerProps {
+  mode?: 'feed' | 'embedded' | 'topic';
+  hideCourseTemplate?: boolean;
+  defaultExpanded?: boolean;
+  onCreated?: (post: BlogPost) => void;
+  onEmbeddedChange?: (val: EmbeddedComposerValue) => void;
+  onSubmitTopic?: (topic: ComposerTopicPayload) => void;
+  onCancelTopic?: () => void;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function plainTextToParagraphHtml(text: string): string {
+  const cleaned = text.trim();
+  if (!cleaned) return '';
+  return cleaned
+    .split(/\n{2,}/)
+    .map((block) => `<p>${escapeHtml(block).replace(/\n/g, '<br />')}</p>`)
+    .join('');
+}
+
+function formatBytes(bytes?: number): string {
+  if (!bytes || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export default function InlinePostComposer({
+  mode = 'feed',
+  hideCourseTemplate = false,
+  defaultExpanded = false,
+  onCreated,
+  onEmbeddedChange,
+  onSubmitTopic,
+  onCancelTopic,
+}: InlinePostComposerProps) {
+  const router = useRouter();
+  const { user, apiFetch, resolveMediaUrl } = useApp();
+
+  const [expanded, setExpanded] = useState(
+    defaultExpanded || mode === 'embedded' || mode === 'topic'
+  );
+  const [template, setTemplate] = useState<
+    'post' | 'product' | 'article' | 'course' | 'jobs'
+  >('post');
+
+  // Visibility & Schedule
+  const [visibility, setVisibility] = useState<PostVisibility>('public');
+  const [visibilityMenuOpen, setVisibilityMenuOpen] = useState(false);
+  const [allowedUserIds, setAllowedUserIds] = useState<number[]>([]);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [scheduledAt, setScheduledAt] = useState('');
+
+  // Connections for @mentions & Specific User visibility
+  const [connections, setConnections] = useState<FollowConnectionUser[]>([]);
+  const [connectionsLoaded, setConnectionsLoaded] = useState(false);
+
+  // Common post/product text input + mention autocomplete
+  const [bodyText, setBodyText] = useState('');
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [topicTitle, setTopicTitle] = useState('');
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Post template 9 attachment states (each builder toggles independently)
+  const [mediaItems, setMediaItems] = useState<PostMediaItem[]>([]);
+  const [mediaLayout, setMediaLayout] = useState<PostMediaLayout>('grid');
+  const [mediaCarouselIdx, setMediaCarouselIdx] = useState(0);
+  const [layoutPickerOpen, setLayoutPickerOpen] = useState(false);
+  const [editingMediaIdx, setEditingMediaIdx] = useState<number | null>(null);
+  const localMediaUrlMapRef = useRef<Map<string, string>>(new Map());
+  const [audioItems, setAudioItems] = useState<PostAudioItem[]>([]);
+  const [documents, setDocuments] = useState<PostDocumentItem[]>([]);
+
+  const [pollEnabled, setPollEnabled] = useState(false);
+  const [pollOptions, setPollOptions] = useState<string[]>(['', '']);
+
+  const [chart, setChart] = useState<PostChartData>({
+    chartType: 'bar',
+    title: '',
+    labels: ['Q1', 'Q2', 'Q3'],
+    values: [40, 75, 55],
+  });
+  const [chartEnabled, setChartEnabled] = useState(false);
+
+  const [quiz, setQuiz] = useState<PostQuizData>({
+    title: '',
+    mode: 'single',
+    questions: [{ question: '', options: ['', ''], correctIndices: [0] }],
+  });
+  const [quizEnabled, setQuizEnabled] = useState(false);
+
+  const [qaEnabled, setQaEnabled] = useState(false);
+  const [qaItems, setQaItems] = useState<PostQaItem[]>([]);
+  const [comparisonEnabled, setComparisonEnabled] = useState(false);
+  const [comparisonItems, setComparisonItems] = useState<PostComparisonItem[]>([]);
+
+  // Product template states + Add Product Dialog
+  const [products, setProducts] = useState<ProductItem[]>([]);
+  const [productDialogOpen, setProductDialogOpen] = useState(false);
+  const [editingProductIdx, setEditingProductIdx] = useState<number | null>(null);
+  const [editingProductImage, setEditingProductImage] = useState(false);
+  const [prodDraft, setProdDraft] = useState<ProductItem>({
+    imageUrl: '',
+    title: '',
+    price: '',
+    originalPrice: '',
+    description: '',
+    productUrl: '',
+  });
+
+  // Inline Article states (used when mode === 'embedded' | 'topic')
+  const [articleMarkdown, setArticleMarkdown] = useState('');
+  const [articlePreview, setArticlePreview] = useState(false);
+  const [tags, setTags] = useState<string[]>([]);
+  const [tagInputOpen, setTagInputOpen] = useState(false);
+  const [tagInput, setTagInput] = useState('');
+
+  // Jobs template states
+  const [jobDraft, setJobDraft] = useState<JobPostData>({
+    jobTitle: '',
+    subtitle: '',
+    company: '',
+    location: '',
+    jobType: 'Full-time',
+    workMode: 'Remote',
+    salaryRange: '',
+    experienceLevel: '',
+    applyUrl: '',
+    applyEmail: '',
+    deadline: '',
+    descriptionMarkdown: '',
+  });
+  const [jobPreviewMd, setJobPreviewMd] = useState(false);
+
+  // Uploading & submitting states
+  const [uploading, setUploading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  // Hidden file input refs & schedule refs
+  const mediaInputRef = useRef<HTMLInputElement>(null);
+  const audioInputRef = useRef<HTMLInputElement>(null);
+  const docInputRef = useRef<HTMLInputElement>(null);
+  const compareInputRef = useRef<HTMLInputElement>(null);
+  const productImageInputRef = useRef<HTMLInputElement>(null);
+  const scheduleWrapperRef = useRef<HTMLDivElement>(null);
+  const scheduleInputRef = useRef<HTMLInputElement>(null);
+  const layoutMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!scheduleOpen && !layoutPickerOpen) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (
+        scheduleOpen &&
+        scheduleWrapperRef.current &&
+        !scheduleWrapperRef.current.contains(e.target as Node)
+      ) {
+        setScheduleOpen(false);
+      }
+      if (
+        layoutPickerOpen &&
+        layoutMenuRef.current &&
+        !layoutMenuRef.current.contains(e.target as Node)
+      ) {
+        setLayoutPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [scheduleOpen, layoutPickerOpen]);
+
+  // Load user's followers & following once when expanded
+  useEffect(() => {
+    if (!expanded || !user || connectionsLoaded) return;
+    setConnectionsLoaded(true);
+    void apiFetch(`/api/users/${user.id}/connections`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            followers?: FollowConnectionUser[];
+            following?: FollowConnectionUser[];
+          } | null
+        ) => {
+          if (!data) return;
+          const map = new Map<number, FollowConnectionUser>();
+          for (const person of [...(data.followers || []), ...(data.following || [])]) {
+            if (person.id !== user.id) map.set(person.id, person);
+          }
+          setConnections(Array.from(map.values()));
+        }
+      )
+      .catch(() => {});
+  }, [apiFetch, connectionsLoaded, expanded, user]);
+
+  // Build current templateData snapshot
+  const buildTemplatePayload = useCallback((): {
+    templateType: PostTemplateType;
+    templateData: PostTemplateData;
+    contentHtml: string;
+    title: string;
+    subtitle: string;
+  } => {
+    if (template === 'product') {
+      return {
+        templateType: 'product',
+        templateData: { products },
+        contentHtml: plainTextToParagraphHtml(bodyText),
+        title: topicTitle.trim() || bodyText.trim().split('\n')[0]?.slice(0, 120) || '',
+        subtitle: '',
+      };
+    }
+
+    if (template === 'jobs') {
+      const mdHtml = markdownToHtml(jobDraft.descriptionMarkdown);
+      return {
+        templateType: 'jobs',
+        templateData: { job: jobDraft },
+        contentHtml: mdHtml || plainTextToParagraphHtml(jobDraft.subtitle || jobDraft.jobTitle),
+        title: jobDraft.jobTitle.trim(),
+        subtitle: jobDraft.subtitle?.trim() || jobDraft.company?.trim() || '',
+      };
+    }
+
+    if (template === 'article') {
+      const mdHtml = markdownToHtml(articleMarkdown);
+      return {
+        templateType: 'article',
+        templateData: {},
+        contentHtml: mdHtml,
+        title: topicTitle.trim() || articleMarkdown.split('\n')[0]?.replace(/^#+\s*/, '').trim() || 'Article',
+        subtitle: '',
+      };
+    }
+
+    // Default 'post' template (and 'course' fallback in topic mode)
+    const td: PostTemplateData = {};
+    if (mediaItems.length > 0) {
+      td.media = mediaItems;
+      td.mediaLayout = mediaLayout;
+    }
+    if (audioItems.length > 0) td.audios = audioItems;
+    if (documents.length > 0) td.documents = documents;
+    const validPollOpts = pollOptions.map((o) => o.trim()).filter(Boolean);
+    if (pollEnabled && validPollOpts.length >= 2) {
+      td.pollOptions = validPollOpts;
+    }
+    if (chartEnabled && chart.labels.length >= 2) {
+      td.chart = chart;
+    }
+    if (quizEnabled) {
+      const validQs = quiz.questions.filter(
+        (q) => q.question.trim() && q.options.filter((o) => o.trim()).length >= 2
+      );
+      if (validQs.length > 0) {
+        td.quiz = {
+          ...quiz,
+          questions: validQs.map((q) => ({
+            ...q,
+            options: q.options.map((o) => o.trim()).filter(Boolean),
+          })),
+        };
+      }
+    }
+    const validQa = qaItems.filter((q) => q.question.trim() && q.answer.trim());
+    if (qaEnabled && validQa.length > 0) td.qaItems = validQa;
+    if (comparisonItems.length >= 2) td.comparison = comparisonItems;
+
+    return {
+      templateType: 'post',
+      templateData: td,
+      contentHtml: plainTextToParagraphHtml(bodyText),
+      title: topicTitle.trim() || bodyText.trim().split('\n')[0]?.slice(0, 120) || '',
+      subtitle: '',
+    };
+  }, [
+    articleMarkdown,
+    audioItems,
+    bodyText,
+    chart,
+    chartEnabled,
+    comparisonItems,
+    documents,
+    jobDraft,
+    mediaItems,
+    mediaLayout,
+    pollEnabled,
+    pollOptions,
+    products,
+    qaEnabled,
+    qaItems,
+    quiz,
+    quizEnabled,
+    template,
+    topicTitle,
+  ]);
+
+  // Sync changes upward when embedded inside Course Builder
+  useEffect(() => {
+    if (mode !== 'embedded' || !onEmbeddedChange) return;
+    const built = buildTemplatePayload();
+    onEmbeddedChange({
+      bodyText: template === 'article' ? articleMarkdown : bodyText,
+      templateType: built.templateType,
+      templateData: built.templateData,
+    });
+  }, [articleMarkdown, bodyText, buildTemplatePayload, mode, onEmbeddedChange, template]);
+
+  const mentionSuggestions = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const q = mentionQuery.toLowerCase();
+    return connections
+      .filter(
+        (c) =>
+          (c.username && c.username.toLowerCase().includes(q)) ||
+          c.displayName.toLowerCase().includes(q)
+      )
+      .slice(0, 6);
+  }, [connections, mentionQuery]);
+
+  const detectedHashtags = useMemo(() => extractHashtagsFromText(bodyText), [bodyText]);
+
+  const handleBodyTextChange = (val: string) => {
+    setBodyText(val);
+    const el = textareaRef.current;
+    if (el) {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    }
+    const cursor = textareaRef.current?.selectionStart ?? val.length;
+    const beforeCursor = val.slice(0, cursor);
+    const match = beforeCursor.match(/(?:^|\s)@([a-zA-Z0-9_-]{0,24})$/);
+    setMentionQuery(match ? match[1] : null);
+  };
+
+  const insertMention = (person: FollowConnectionUser) => {
+    const handle = person.username || person.displayName.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const cursor = textareaRef.current?.selectionStart ?? bodyText.length;
+    const before = bodyText.slice(0, cursor);
+    const after = bodyText.slice(cursor);
+    const replaced = before.replace(/@([a-zA-Z0-9_-]{0,24})$/, `@${handle} `);
+    setBodyText(replaced + after);
+    setMentionQuery(null);
+    setTimeout(() => textareaRef.current?.focus(), 10);
+  };
+
+  const handleAddTag = () => {
+    const cleaned = tagInput.trim().replace(/^#+/, '').toLowerCase().slice(0, 32);
+    if (!cleaned) return;
+    if (!tags.includes(cleaned) && tags.length < 5) {
+      setTags((prev) => [...prev, cleaned]);
+    }
+    setTagInput('');
+  };
+
+  const ensureAuthForExpand = (): boolean => {
+    setError('');
+    setNotice('');
+    if (!user) {
+      router.push('/auth?mode=login');
+      return false;
+    }
+    if (!user.emailVerified && mode === 'feed') {
+      setNotice('Verify your email in Settings to publish posts.');
+      return false;
+    }
+    return true;
+  };
+
+  const handleSelectTemplate = (
+    next: 'post' | 'product' | 'article' | 'course' | 'jobs'
+  ) => {
+    if (mode === 'feed') {
+      if (next === 'article') {
+        router.push('/write');
+        return;
+      }
+      if (next === 'course') {
+        router.push('/course/new');
+        return;
+      }
+      if (!ensureAuthForExpand()) return;
+      setTemplate(next);
+      setExpanded(true);
+      return;
+    }
+
+    if (mode === 'embedded' && next === 'course') return;
+    setTemplate(next);
+    setExpanded(true);
+  };
+
+  // File upload handlers
+  const handleMediaFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setError('');
+    setUploading(true);
+    try {
+      const nextItems: PostMediaItem[] = [];
+      for (const file of Array.from(files).slice(0, 6)) {
+        if (file.type.startsWith('image/')) {
+          const url = await uploadImageToR2(file, 'inline', apiFetch);
+          localMediaUrlMapRef.current.set(url, URL.createObjectURL(file));
+          nextItems.push({ url, kind: 'image', name: file.name });
+        } else if (file.type.startsWith('video/')) {
+          const uploaded = await uploadMediaFileToServer(file, 'media', apiFetch);
+          nextItems.push({ url: uploaded.url, kind: 'video', name: uploaded.name });
+        }
+      }
+      if (nextItems.length > 0) {
+        setMediaItems((prev) => [...prev, ...nextItems].slice(0, 12));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to upload media.');
+    } finally {
+      setUploading(false);
+      if (mediaInputRef.current) mediaInputRef.current.value = '';
+    }
+  };
+
+  const handleAudioFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setError('');
+    setUploading(true);
+    try {
+      const nextAudios: PostAudioItem[] = [];
+      for (const file of Array.from(files).slice(0, 6)) {
+        const uploaded = await uploadMediaFileToServer(file, 'media', apiFetch);
+        nextAudios.push({
+          url: uploaded.url,
+          title: file.name.replace(/\.[^.]+$/, ''),
+          name: uploaded.name,
+        });
+      }
+      if (nextAudios.length > 0) {
+        setAudioItems((prev) => [...prev, ...nextAudios].slice(0, 8));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to upload audio.');
+    } finally {
+      setUploading(false);
+      if (audioInputRef.current) audioInputRef.current.value = '';
+    }
+  };
+
+  const handleDocumentFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setError('');
+    setUploading(true);
+    try {
+      const nextDocs: PostDocumentItem[] = [];
+      for (const file of Array.from(files).slice(0, 4)) {
+        const uploaded = await uploadMediaFileToServer(file, 'documents', apiFetch);
+        nextDocs.push({
+          url: uploaded.url,
+          name: uploaded.name,
+          mimeType: uploaded.contentType,
+          sizeBytes: uploaded.size,
+        });
+      }
+      setDocuments((prev) => [...prev, ...nextDocs].slice(0, 8));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to upload document.');
+    } finally {
+      setUploading(false);
+      if (docInputRef.current) docInputRef.current.value = '';
+    }
+  };
+
+  const handleComparisonFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setError('');
+    setUploading(true);
+    try {
+      const remainingSlots = Math.max(0, 3 - comparisonItems.length);
+      const nextItems: PostComparisonItem[] = [];
+      for (const file of Array.from(files).slice(0, remainingSlots)) {
+        const url = await uploadImageToR2(file, 'inline', apiFetch);
+        nextItems.push({
+          imageUrl: url,
+          label:
+            comparisonItems.length + nextItems.length === 0
+              ? 'Before'
+              : comparisonItems.length + nextItems.length === 1
+                ? 'After'
+                : 'Option 3',
+        });
+      }
+      if (nextItems.length > 0) {
+        setComparisonItems((prev) => [...prev, ...nextItems].slice(0, 3));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to upload comparison image.');
+    } finally {
+      setUploading(false);
+      if (compareInputRef.current) compareInputRef.current.value = '';
+    }
+  };
+
+  const handleProductImageUpload = async (file: File | null) => {
+    if (!file) return;
+    setError('');
+    setUploading(true);
+    try {
+      const localUrl = URL.createObjectURL(file);
+      const url = await uploadImageToR2(file, 'inline', apiFetch);
+      localMediaUrlMapRef.current.set(url, localUrl);
+      setProdDraft((prev) => ({ ...prev, imageUrl: url }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to upload product image.');
+    } finally {
+      setUploading(false);
+      if (productImageInputRef.current) productImageInputRef.current.value = '';
+    }
+  };
+
+  const resolveEditableImageSrc = (rawUrl: string) => {
+    const local = localMediaUrlMapRef.current.get(rawUrl);
+    if (local) return local;
+    const match = rawUrl.match(/\/((?:avatars|banners|covers|inline)\/[^?#]+)/);
+    if (match?.[1]) return `/api/media/${match[1]}`;
+    return resolveMediaUrl(rawUrl);
+  };
+
+  const handleSaveProductDialog = () => {
+    if (!prodDraft.title.trim() || !prodDraft.price.trim()) {
+      setError('Product title and price are required.');
+      return;
+    }
+    setError('');
+    const item: ProductItem = {
+      imageUrl: prodDraft.imageUrl.trim(),
+      title: prodDraft.title.trim(),
+      price: prodDraft.price.trim(),
+      originalPrice: prodDraft.originalPrice?.trim() || '',
+      description: prodDraft.description?.trim() || '',
+      productUrl: prodDraft.productUrl?.trim() || '',
+    };
+    if (editingProductIdx !== null) {
+      setProducts((prev) => prev.map((p, i) => (i === editingProductIdx ? item : p)));
+    } else {
+      setProducts((prev) => [...prev, item].slice(0, 12));
+    }
+    setEditingProductIdx(null);
+    setProdDraft({
+      imageUrl: '',
+      title: '',
+      price: '',
+      originalPrice: '',
+      description: '',
+      productUrl: '',
+    });
+    setProductDialogOpen(false);
+  };
+
+  const resetForm = () => {
+    setBodyText('');
+    if (textareaRef.current) {
+      textareaRef.current.style.height = '';
+    }
+    setTopicTitle('');
+    setMediaItems([]);
+    setMediaLayout('grid');
+    setMediaCarouselIdx(0);
+    setLayoutPickerOpen(false);
+    setEditingMediaIdx(null);
+    setAudioItems([]);
+    setDocuments([]);
+    setPollEnabled(false);
+    setPollOptions(['', '']);
+    setChartEnabled(false);
+    setQuizEnabled(false);
+    setQuiz({
+      title: '',
+      mode: 'single',
+      questions: [{ question: '', options: ['', ''], mode: 'single', correctIndices: [0] }],
+    });
+    setQaEnabled(false);
+    setQaItems([]);
+    setComparisonEnabled(false);
+    setComparisonItems([]);
+    setProducts([]);
+    setArticleMarkdown('');
+    setTags([]);
+    setJobDraft({
+      jobTitle: '',
+      subtitle: '',
+      company: '',
+      location: '',
+      jobType: 'Full-time',
+      workMode: 'Remote',
+      salaryRange: '',
+      experienceLevel: '',
+      applyUrl: '',
+      applyEmail: '',
+      deadline: '',
+      descriptionMarkdown: '',
+    });
+    setScheduledAt('');
+    setScheduleOpen(false);
+    setVisibility('public');
+    setAllowedUserIds([]);
+    setError('');
+    setTemplate('post');
+  };
+
+  const handlePublish = async () => {
+    setError('');
+    const built = buildTemplatePayload();
+
+    if (mode === 'topic' && onSubmitTopic) {
+      const title = topicTitle.trim() || built.title || 'New Topic';
+      if (!built.contentHtml && Object.keys(built.templateData).length === 0) {
+        setError('Add text or an attachment to this topic before saving.');
+        return;
+      }
+      onSubmitTopic({
+        title,
+        contentHtml: built.contentHtml,
+        templateType: built.templateType,
+        templateData: built.templateData,
+      });
+      resetForm();
+      return;
+    }
+
+    if (!ensureAuthForExpand()) return;
+
+    if (visibility === 'specific' && allowedUserIds.length === 0) {
+      setError('Select at least one specific user who can view this post.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const mergedTags = Array.from(new Set([...tags, ...detectedHashtags])).slice(0, 5);
+      const mentions = extractMentionsFromText(bodyText);
+
+      const res = await apiFetch('/api/posts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: built.title,
+          subtitle: built.subtitle,
+          contentHtml: built.contentHtml,
+          category: template === 'jobs' ? 'Business' : 'Essays',
+          tags: mergedTags,
+          status: 'published',
+          visibility,
+          allowedUserIds: visibility === 'specific' ? allowedUserIds : [],
+          scheduledAt: scheduledAt ? new Date(scheduledAt).toISOString() : null,
+          mentions,
+          type:
+            built.templateType === 'product'
+              ? 'product'
+              : built.templateType === 'jobs'
+                ? 'job'
+                : built.templateType === 'article'
+                  ? 'article'
+                  : built.templateType === 'course'
+                    ? 'course'
+                    : 'feed',
+          templateType: built.templateType,
+          templateData: built.templateData,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        post?: BlogPost;
+        error?: string;
+      };
+      if (!res.ok || !data.post) {
+        setError(data.error || 'Unable to publish post.');
+        return;
+      }
+      const wasScheduled = Boolean(scheduledAt && new Date(scheduledAt).getTime() > Date.now());
+      resetForm();
+      setExpanded(false);
+      if (wasScheduled) {
+        setNotice('Post scheduled! It will appear in the feed at your chosen time.');
+      }
+      onCreated?.(data.post);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const firstName = user?.displayName?.split(/\s+/)[0] || 'there';
+  const initials =
+    user?.displayName
+      ?.split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() || '')
+      .join('') || 'B';
+
+  const templateButtons = [
+    { id: 'post' as const, label: 'Post', icon: MessageSquareText },
+    { id: 'product' as const, label: 'Product', icon: ShoppingBag },
+    { id: 'article' as const, label: 'Article', icon: FileText },
+    ...(!hideCourseTemplate
+      ? [{ id: 'course' as const, label: 'Course', icon: GraduationCap }]
+      : []),
+    { id: 'jobs' as const, label: 'Jobs', icon: Briefcase },
+  ];
+
+  const visibilityLabel =
+    visibility === 'only_me'
+      ? 'Only me'
+      : visibility === 'specific'
+        ? `Specific (${allowedUserIds.length})`
+        : 'Public';
+  const VisibilityIcon =
+    visibility === 'only_me' ? Lock : visibility === 'specific' ? UserCheck : Globe;
+
+  return (
+    <section
+      aria-label="Share a post"
+      className={`rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] shadow-2xs transition-all ${
+        mode === 'topic' ? 'p-4' : 'p-4'
+      }`}
+    >
+      {/* COLLAPSED FB/X TRIGGER BAR (Only in feed mode when not expanded) */}
+      {!expanded && mode === 'feed' ? (
+        <div className="space-y-3">
+          <div className="flex items-center gap-3">
+            {user?.photoUrl ? (
+              <img
+                src={resolveMediaUrl(user.photoUrl)}
+                alt={user.displayName}
+                referrerPolicy="no-referrer"
+                className="w-10 h-10 rounded-full object-cover border border-stone-200 dark:border-stone-700 shrink-0"
+              />
+            ) : (
+              <span
+                aria-hidden="true"
+                className="w-10 h-10 rounded-full bg-[#9a3412] dark:bg-[#ea8c55] text-white dark:text-stone-950 text-xs font-semibold inline-flex items-center justify-center shrink-0"
+              >
+                {initials}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (!ensureAuthForExpand()) return;
+                setTemplate('post');
+                setExpanded(true);
+                setTimeout(() => textareaRef.current?.focus(), 40);
+              }}
+              className="flex-1 text-left px-4 py-2.5 rounded-full border border-stone-200 dark:border-stone-700/80 bg-[#f0f2f5] dark:bg-[#0d0f14] hover:bg-stone-200/70 dark:hover:bg-[#1e222d] text-sm text-stone-500 dark:text-stone-400 transition-colors"
+            >
+              {user
+                ? `What's on your mind, ${firstName}?`
+                : 'Share a post, product, article, course, or job...'}
+            </button>
+          </div>
+
+          {notice && (
+            <p className="text-xs text-amber-700 dark:text-amber-300 px-1">
+              {notice}{' '}
+              {!user?.emailVerified && user && (
+                <Link href="/settings" className="underline font-semibold">
+                  Open Settings
+                </Link>
+              )}
+            </p>
+          )}
+        </div>
+      ) : (
+        /* EXPANDED INLINE COMPOSER (No Dialog!) */
+        <div className="space-y-3.5">
+          {/* Top Header: Avatar, Name, Status Dropdown (Public / Only me / Specific user) + Right Calendar Schedule */}
+          {mode === 'feed' && (
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {user?.photoUrl ? (
+                  <img
+                    src={resolveMediaUrl(user.photoUrl)}
+                    alt={user.displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-10 h-10 rounded-full object-cover border border-stone-200 dark:border-stone-700 shrink-0"
+                  />
+                ) : (
+                  <span className="w-10 h-10 rounded-full bg-[#9a3412] dark:bg-[#ea8c55] text-white dark:text-stone-950 text-xs font-semibold inline-flex items-center justify-center shrink-0">
+                    {initials}
+                  </span>
+                )}
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-stone-950 dark:text-stone-50 truncate">
+                    {user?.displayName || 'Writer'}
+                  </p>
+                  <div className="mt-0.5">
+                    <DropdownMenu open={visibilityMenuOpen} onOpenChange={setVisibilityMenuOpen}>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="xs"
+                          className="h-6 px-2 text-[11px] font-semibold gap-1"
+                        >
+                          <VisibilityIcon className="w-3 h-3 text-[#9a3412] dark:text-[#ea8c55]" />
+                          <span>{visibilityLabel}</span>
+                          <ChevronDown className="w-3 h-3 opacity-70" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="w-52">
+                        {(
+                          [
+                            {
+                              id: 'public',
+                              label: 'Public',
+                              desc: 'Anyone on blozee',
+                              icon: Globe,
+                            },
+                            {
+                              id: 'only_me',
+                              label: 'Only me',
+                              desc: 'Private to your profile',
+                              icon: Lock,
+                            },
+                            {
+                              id: 'specific',
+                              label: 'Specific user',
+                              desc: 'Choose who can view',
+                              icon: UserCheck,
+                            },
+                          ] as const
+                        ).map((opt) => {
+                          const OptIcon = opt.icon;
+                          const active = visibility === opt.id;
+                          return (
+                            <DropdownMenuItem
+                              key={opt.id}
+                              onSelect={() => setVisibility(opt.id)}
+                              className={`items-start py-2 ${
+                                active
+                                  ? 'bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55]'
+                                  : ''
+                              }`}
+                            >
+                              <OptIcon className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                              <span className="min-w-0 flex-1">
+                                <span className="block text-xs font-semibold">
+                                  {opt.label}
+                                </span>
+                                <span className="block text-[10px] opacity-75">
+                                  {opt.desc}
+                                </span>
+                              </span>
+                              {active && <Check className="w-3.5 h-3.5 mt-0.5 shrink-0" />}
+                            </DropdownMenuItem>
+                          );
+                        })}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                </div>
+              </div>
+
+              {/* Top Right: Schedule Control (Icon -> Calendar -> Date Pill + Remove) + Close toggle */}
+              <div ref={scheduleWrapperRef} className="flex items-center gap-1.5 shrink-0">
+                {scheduleOpen ? (
+                  <div className="inline-flex items-center gap-1 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#101216] px-2 py-1">
+                    <input
+                      ref={scheduleInputRef}
+                      type="datetime-local"
+                      aria-label="Schedule date and time"
+                      value={scheduledAt}
+                      onChange={(e) => setScheduledAt(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === 'Escape') {
+                          e.preventDefault();
+                          setScheduleOpen(false);
+                        }
+                      }}
+                      className="text-xs bg-transparent text-stone-900 dark:text-stone-100 focus:outline-none"
+                    />
+                    {scheduledAt ? (
+                      <button
+                        type="button"
+                        onClick={() => setScheduleOpen(false)}
+                        aria-label="Done scheduling"
+                        className="p-0.5 rounded text-[#9a3412] dark:text-[#ea8c55] hover:bg-stone-100 dark:hover:bg-stone-800"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setScheduleOpen(false)}
+                        aria-label="Close calendar"
+                        className="p-0.5 rounded text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ) : scheduledAt ? (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55] text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScheduleOpen(true);
+                        setTimeout(() => {
+                          scheduleInputRef.current?.focus();
+                          try {
+                            scheduleInputRef.current?.showPicker?.();
+                          } catch {
+                            // Ignore browsers blocking programmatic picker
+                          }
+                        }, 20);
+                      }}
+                      title="Change scheduled date"
+                      className="hover:underline"
+                    >
+                      {Number.isNaN(Date.parse(scheduledAt))
+                        ? scheduledAt
+                        : new Date(scheduledAt).toLocaleString('en-US', {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: 'numeric',
+                            minute: '2-digit',
+                          })}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScheduledAt('');
+                        setScheduleOpen(false);
+                      }}
+                      aria-label="Remove schedule"
+                      title="Remove schedule"
+                      className="p-0.5 rounded hover:bg-[#9a3412]/15 dark:hover:bg-[#ea8c55]/25"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScheduleOpen(true);
+                      setTimeout(() => {
+                        scheduleInputRef.current?.focus();
+                        try {
+                          scheduleInputRef.current?.showPicker?.();
+                        } catch {
+                          // Ignore browsers blocking programmatic picker
+                        }
+                      }, 20);
+                    }}
+                    aria-label="Schedule post"
+                    className="relative group inline-flex items-center justify-center p-1.5 rounded-lg text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+                  >
+                    <CalendarClock className="w-5 h-5" />
+                    <span
+                      role="tooltip"
+                      className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2 py-1 rounded-md bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-950 text-[11px] font-medium whitespace-nowrap opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-visible:opacity-100 group-focus-visible:visible transition-opacity shadow-md z-40"
+                    >
+                      Schedule post
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExpanded(false);
+                    setVisibilityMenuOpen(false);
+                    setScheduleOpen(false);
+                  }}
+                  aria-label="Collapse composer"
+                  className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Specific User Selector Panel */}
+          {mode === 'feed' && visibility === 'specific' && (
+            <div className="rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-[#101216] p-3 space-y-2">
+              <p className="text-xs font-semibold text-stone-700 dark:text-stone-300">
+                Select specific people who can see this post:
+              </p>
+              {connections.length === 0 ? (
+                <p className="text-xs text-stone-500 dark:text-stone-400">
+                  Follow or connect with other users first to share exclusively with them.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                  {connections.map((person) => {
+                    const checked = allowedUserIds.includes(person.id);
+                    return (
+                      <button
+                        key={person.id}
+                        type="button"
+                        onClick={() =>
+                          setAllowedUserIds((prev) =>
+                            prev.includes(person.id)
+                              ? prev.filter((id) => id !== person.id)
+                              : [...prev, person.id]
+                          )
+                        }
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
+                          checked
+                            ? 'border-[#9a3412] dark:border-[#ea8c55] bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55]'
+                            : 'border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922] text-stone-700 dark:text-stone-300'
+                        }`}
+                      >
+                        <span>{person.displayName}</span>
+                        {person.username && (
+                          <span className="opacity-65">@{person.username}</span>
+                        )}
+                        {checked && <Check className="w-3 h-3" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Topic Title Input (when inside Course Add Topic dialog) */}
+          {mode === 'topic' && (
+            <input
+              type="text"
+              value={topicTitle}
+              onChange={(e) => setTopicTitle(e.target.value)}
+              placeholder="Topic title (e.g., Setting up the Architecture)"
+              className="w-full px-3.5 py-2 text-sm font-semibold rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-[#101216] text-stone-950 dark:text-stone-50 focus:outline-none focus:border-[#9a3412] dark:focus:border-[#ea8c55]"
+            />
+          )}
+
+          {/* TEMPLATE 1: POST (DEFAULT) & TEMPLATE 2: PRODUCT TEXT INPUT */}
+          {(template === 'post' || template === 'product' || template === 'course') && (
+            <div className="relative">
+              <textarea
+                ref={textareaRef}
+                value={bodyText}
+                onChange={(e) => handleBodyTextChange(e.target.value)}
+                rows={1}
+                placeholder={
+                  template === 'product'
+                    ? 'Write about your products...'
+                    : `What's on your mind, ${firstName}?`
+                }
+                className="w-full px-0 py-0 text-base leading-6 border-0 bg-transparent text-stone-950 dark:text-stone-50 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-0 resize-none overflow-hidden"
+              />
+
+              {/* @Mention Followers Autocomplete Dropdown */}
+              {mentionSuggestions.length > 0 && (
+                <div className="absolute left-2 top-full mt-1 w-64 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1e222d] shadow-xl p-1 z-30">
+                  <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
+                    Mention follower
+                  </p>
+                  {mentionSuggestions.map((person) => (
+                    <button
+                      key={person.id}
+                      type="button"
+                      onClick={() => insertMention(person)}
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+                    >
+                      {person.photoUrl ? (
+                        <img
+                          src={resolveMediaUrl(person.photoUrl)}
+                          alt={person.displayName}
+                          referrerPolicy="no-referrer"
+                          className="w-6 h-6 rounded-full object-cover shrink-0"
+                        />
+                      ) : (
+                        <span className="w-6 h-6 rounded-full bg-[#9a3412] text-white text-[10px] font-bold inline-flex items-center justify-center shrink-0">
+                          {person.displayName[0]?.toUpperCase() || 'U'}
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-xs font-semibold text-stone-900 dark:text-stone-100 truncate">
+                          {person.displayName}
+                        </span>
+                        {person.username && (
+                          <span className="block text-[10px] text-stone-500 truncate">
+                            @{person.username}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {detectedHashtags.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  {detectedHashtags.map((t) => (
+                    <span
+                      key={t}
+                      className="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55]"
+                    >
+                      #{t}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* POST TEMPLATE: BUILDERS + 9 ATTACHMENT TOOLBAR */}
+          {template === 'post' && (
+            <div className="!mt-0">
+              <div className="space-y-3 [&:not(:empty)]:mb-3">
+
+              {/* Preview: Photo & Video (Layout Dropdown Menu + Layout-Based Compact Preview, Click Image to Customize/Remove) */}
+              {mediaItems.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <DropdownMenu open={layoutPickerOpen} onOpenChange={setLayoutPickerOpen}>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          aria-label="Select grid layout"
+                          className="h-7 px-2.5 text-xs font-semibold gap-1.5"
+                        >
+                          <LayoutGrid
+                            className={`w-3.5 h-3.5 ${
+                              layoutPickerOpen || mediaLayout !== 'grid'
+                                ? 'text-[#9a3412] dark:text-[#ea8c55]'
+                                : ''
+                            }`}
+                          />
+                          <span>
+                            Layout:{' '}
+                            {mediaLayout === 'featured'
+                              ? 'Featured'
+                              : mediaLayout === 'columns'
+                                ? '3 Columns'
+                                : mediaLayout === 'stack'
+                                  ? 'Stack'
+                                  : mediaLayout === 'carousel'
+                                    ? 'Carousel'
+                                    : 'Grid'}
+                          </span>
+                          <ChevronDown className="w-3 h-3 opacity-70" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="w-56">
+                        {(
+                          [
+                            { id: 'grid', label: 'Grid' },
+                            { id: 'featured', label: 'Featured' },
+                            { id: 'columns', label: '3 Columns' },
+                            { id: 'stack', label: 'Stack' },
+                            { id: 'carousel', label: 'Carousel' },
+                          ] as const
+                        ).map((opt) => {
+                          const selected = mediaLayout === opt.id;
+                          const cellTone = selected
+                            ? 'bg-[#9a3412] dark:bg-[#ea8c55]'
+                            : 'bg-stone-400/70 dark:bg-stone-500';
+                          return (
+                            <DropdownMenuItem
+                              key={opt.id}
+                              onSelect={() => {
+                                setMediaLayout(opt.id);
+                                setMediaCarouselIdx(0);
+                              }}
+                              className={`justify-between gap-3 py-2 ${
+                                selected
+                                  ? 'bg-stone-100 dark:bg-stone-800 text-[#9a3412] dark:text-[#ea8c55] font-semibold'
+                                  : ''
+                              }`}
+                            >
+                              <span>{opt.label}</span>
+                              <span
+                                aria-hidden="true"
+                                className="w-9 h-6 rounded border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-[#101216] p-0.5 flex items-center justify-center shrink-0"
+                              >
+                                {opt.id === 'grid' && (
+                                  <span className="w-full h-full grid grid-cols-2 grid-rows-2 gap-0.5">
+                                    <span className={`rounded-[1px] ${cellTone}`} />
+                                    <span className={`rounded-[1px] ${cellTone}`} />
+                                    <span className={`rounded-[1px] ${cellTone}`} />
+                                    <span className={`rounded-[1px] ${cellTone}`} />
+                                  </span>
+                                )}
+                                {opt.id === 'featured' && (
+                                  <span className="w-full h-full grid grid-cols-2 grid-rows-2 gap-0.5">
+                                    <span className={`col-span-2 rounded-[1px] ${cellTone}`} />
+                                    <span className={`rounded-[1px] ${cellTone}`} />
+                                    <span className={`rounded-[1px] ${cellTone}`} />
+                                  </span>
+                                )}
+                                {opt.id === 'columns' && (
+                                  <span className="w-full h-full grid grid-cols-3 gap-0.5">
+                                    <span className={`rounded-[1px] ${cellTone}`} />
+                                    <span className={`rounded-[1px] ${cellTone}`} />
+                                    <span className={`rounded-[1px] ${cellTone}`} />
+                                  </span>
+                                )}
+                                {opt.id === 'stack' && (
+                                  <span className="w-full h-full grid grid-rows-2 gap-0.5">
+                                    <span className={`rounded-[1px] ${cellTone}`} />
+                                    <span className={`rounded-[1px] ${cellTone}`} />
+                                  </span>
+                                )}
+                                {opt.id === 'carousel' && (
+                                  <span className="w-full h-full flex flex-col justify-between gap-0.5">
+                                    <span className={`w-full flex-1 rounded-[1px] ${cellTone}`} />
+                                    <span className="flex items-center justify-center gap-0.5">
+                                      <span className={`w-1.5 h-0.5 rounded-full ${cellTone}`} />
+                                      <span className="w-1 h-0.5 rounded-full bg-stone-300 dark:bg-stone-600" />
+                                    </span>
+                                  </span>
+                                )}
+                              </span>
+                            </DropdownMenuItem>
+                          );
+                        })}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={() => mediaInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55] hover:underline"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add more</span>
+                    </button>
+                  </div>
+
+                  {mediaLayout === 'carousel' ? (
+                    (() => {
+                      const safeIdx = Math.min(mediaCarouselIdx, mediaItems.length - 1);
+                      const active = mediaItems[safeIdx];
+                      return (
+                        <div className="relative w-full rounded-xl overflow-hidden border border-stone-200 dark:border-stone-800 bg-black">
+                          {active.kind === 'video' ? (
+                            <div className="relative w-full">
+                              <video
+                                src={active.url}
+                                controls
+                                muted
+                                playsInline
+                                className="w-full aspect-[16/10] object-cover"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMediaItems((prev) => prev.filter((_, i) => i !== safeIdx));
+                                  setMediaCarouselIdx(0);
+                                }}
+                                aria-label="Remove video"
+                                className="absolute top-2 right-2 px-2 py-0.5 rounded bg-black/75 text-white text-[11px] font-semibold hover:bg-red-600"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setEditingMediaIdx(safeIdx)}
+                              title="Click to edit or remove image"
+                              className="block w-full aspect-[16/10] overflow-hidden cursor-pointer group"
+                            >
+                              <img
+                                src={active.url}
+                                alt={active.caption || active.name || `Slide ${safeIdx + 1}`}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover group-hover:opacity-90 transition-opacity"
+                              />
+                            </button>
+                          )}
+
+                          {mediaItems.length > 1 && (
+                            <>
+                              <button
+                                type="button"
+                                aria-label="Previous slide"
+                                onClick={() =>
+                                  setMediaCarouselIdx(
+                                    (prev) => (prev - 1 + mediaItems.length) % mediaItems.length
+                                  )
+                                }
+                                className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/65 hover:bg-black/85 text-white inline-flex items-center justify-center"
+                              >
+                                <ChevronLeft className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Next slide"
+                                onClick={() =>
+                                  setMediaCarouselIdx((prev) => (prev + 1) % mediaItems.length)
+                                }
+                                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/65 hover:bg-black/85 text-white inline-flex items-center justify-center"
+                              >
+                                <ChevronRight className="w-4 h-4" />
+                              </button>
+                              <span className="absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded-full bg-black/70 text-white text-[11px] font-semibold tabular-nums">
+                                {safeIdx + 1} / {mediaItems.length}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <div
+                      className={`w-full grid gap-2 ${
+                        mediaLayout === 'stack' || mediaItems.length === 1
+                          ? 'grid-cols-1'
+                          : mediaLayout === 'columns'
+                            ? 'grid-cols-3'
+                            : mediaLayout === 'featured'
+                              ? 'grid-cols-6'
+                              : 'grid-cols-2'
+                      }`}
+                    >
+                      {mediaItems.map((m, idx) => {
+                        const remaining = mediaItems.length - 1;
+                        let spanClass = 'w-full aspect-[4/3]';
+                        if (mediaItems.length === 1 || mediaLayout === 'stack') {
+                          spanClass = 'w-full aspect-[16/10]';
+                        } else if (mediaLayout === 'columns') {
+                          spanClass = 'w-full aspect-square';
+                        } else if (mediaLayout === 'featured') {
+                          if (idx === 0) {
+                            spanClass = 'col-span-6 w-full aspect-[16/9]';
+                          } else if (remaining === 1) {
+                            spanClass = 'col-span-6 w-full aspect-[16/10]';
+                          } else if (remaining === 3) {
+                            spanClass = 'col-span-2 w-full aspect-[4/3]';
+                          } else {
+                            spanClass = 'col-span-3 w-full aspect-[4/3]';
+                          }
+                        } else if (mediaItems.length % 2 === 1 && idx === 0) {
+                          spanClass = 'col-span-2 w-full aspect-[16/9]';
+                        }
+
+                        return m.kind === 'video' ? (
+                          <div
+                            key={`${m.url}-${idx}`}
+                            className={`relative rounded-xl overflow-hidden border border-stone-200 dark:border-stone-800 bg-black ${spanClass}`}
+                          >
+                            <video
+                              src={m.url}
+                              controls
+                              muted
+                              playsInline
+                              className="w-full h-full object-cover"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setMediaItems((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              aria-label="Remove video"
+                              className="absolute top-2 right-2 px-2 py-0.5 rounded bg-black/75 text-white text-[11px] font-semibold hover:bg-red-600"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            key={`${m.url}-${idx}`}
+                            type="button"
+                            onClick={() => setEditingMediaIdx(idx)}
+                            title="Click to edit or remove image"
+                            className={`relative rounded-xl overflow-hidden border border-stone-200 dark:border-stone-800 bg-stone-100 dark:bg-stone-900 cursor-pointer group ${spanClass}`}
+                          >
+                            <img
+                              src={m.url}
+                              alt={m.caption || m.name || `Upload ${idx + 1}`}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover group-hover:opacity-90 transition-opacity"
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Preview: Audio (Player only + remove button on right, supports multiple) */}
+              {audioItems.length > 0 && (
+                <div className="space-y-2">
+                  {audioItems.map((item, idx) => (
+                    <div key={`${item.url}-${idx}`} className="flex items-center gap-2">
+                      <audio src={item.url} controls className="flex-1 min-w-0 h-10" />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAudioItems((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        aria-label="Remove audio"
+                        title="Remove audio"
+                        className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 hover:bg-stone-100 dark:hover:bg-stone-800 shrink-0 transition-colors"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Preview: Documents */}
+              {documents.length > 0 && (
+                <div className="space-y-1.5">
+                  {documents.map((doc, idx) => (
+                    <div
+                      key={`${doc.url}-${idx}`}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#101216] text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileText className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55] shrink-0" />
+                        <span className="font-medium text-stone-800 dark:text-stone-200 truncate">
+                          {doc.name}
+                        </span>
+                        {doc.sizeBytes && (
+                          <span className="text-stone-400 shrink-0">
+                            ({formatBytes(doc.sizeBytes)})
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDocuments((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        aria-label="Remove document"
+                        className="text-stone-400 hover:text-red-600 shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Builder: Poll */}
+              {pollEnabled && (
+                <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/80 dark:bg-[#101216] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-stone-800 dark:text-stone-200">
+                      Poll Builder
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPollOptions(['', '']);
+                        setPollEnabled(false);
+                      }}
+                      className="text-xs text-stone-400 hover:text-red-600"
+                    >
+                      Remove poll
+                    </button>
+                  </div>
+                  {pollOptions.map((opt, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={opt}
+                        onChange={(e) =>
+                          setPollOptions((prev) =>
+                            prev.map((o, i) => (i === idx ? e.target.value : o))
+                          )
+                        }
+                        placeholder={`Option ${idx + 1}`}
+                        className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922] text-stone-900 dark:text-stone-100"
+                      />
+                      {pollOptions.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPollOptions((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="text-stone-400 hover:text-red-600"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  {pollOptions.length < 5 && (
+                    <button
+                      type="button"
+                      onClick={() => setPollOptions((prev) => [...prev, ''])}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55]"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add option
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Builder: Chart */}
+              {chartEnabled && (
+                <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/80 dark:bg-[#101216] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-stone-800 dark:text-stone-200">
+                      Chart Builder
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Select
+                        value={chart.chartType}
+                        onValueChange={(val) =>
+                          setChart((c) => ({
+                            ...c,
+                            chartType: val as PostChartType,
+                          }))
+                        }
+                      >
+                        <SelectTrigger aria-label="Chart type" size="sm" className="w-32">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="bar">Bar Chart</SelectItem>
+                          <SelectItem value="line">Line Chart</SelectItem>
+                          <SelectItem value="pie">Pie Chart</SelectItem>
+                          <SelectItem value="doughnut">Doughnut Chart</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-xs"
+                        onClick={() => setChartEnabled(false)}
+                        aria-label="Remove chart"
+                        title="Remove chart"
+                        className="text-stone-400 hover:text-red-600"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    {chart.labels.map((lbl, idx) => (
+                      <div key={idx} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={lbl}
+                          onChange={(e) =>
+                            setChart((c) => ({
+                              ...c,
+                              labels: c.labels.map((l, i) =>
+                                i === idx ? e.target.value : l
+                              ),
+                            }))
+                          }
+                          placeholder={`Label ${idx + 1}`}
+                          className="flex-1 px-2.5 py-1.5 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922] text-stone-900 dark:text-stone-100"
+                        />
+                        <input
+                          type="number"
+                          value={chart.values[idx] ?? 0}
+                          onChange={(e) =>
+                            setChart((c) => ({
+                              ...c,
+                              values: c.values.map((v, i) =>
+                                i === idx ? Number(e.target.value) : v
+                              ),
+                            }))
+                          }
+                          placeholder="Value"
+                          className="w-24 px-2.5 py-1.5 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922] text-stone-900 dark:text-stone-100 tabular-nums"
+                        />
+                        {chart.labels.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setChart((c) => ({
+                                ...c,
+                                labels: c.labels.filter((_, i) => i !== idx),
+                                values: c.values.filter((_, i) => i !== idx),
+                              }))
+                            }
+                            className="text-stone-400 hover:text-red-600"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  {chart.labels.length < 12 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setChart((c) => ({
+                          ...c,
+                          labels: [...c.labels, `Item ${c.labels.length + 1}`],
+                          values: [...c.values, 50],
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55]"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add data row
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Builder: Quiz (Per-question single / multiple choice) */}
+              {quizEnabled && (
+                <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/80 dark:bg-[#101216] p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-stone-800 dark:text-stone-200">
+                      Quiz Builder
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setQuizEnabled(false)}
+                      className="text-xs text-stone-400 hover:text-red-600"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                  {quiz.questions.map((qItem, qIdx) => {
+                    const qMode = qItem.mode ?? quiz.mode ?? 'single';
+                    return (
+                      <div
+                        key={qIdx}
+                        className="rounded-lg border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] p-3 space-y-2"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] font-bold text-[#9a3412] dark:text-[#ea8c55]">
+                            Q{qIdx + 1}
+                          </span>
+                          <input
+                            type="text"
+                            value={qItem.question}
+                            onChange={(e) =>
+                              setQuiz((q) => ({
+                                ...q,
+                                questions: q.questions.map((item, i) =>
+                                  i === qIdx ? { ...item, question: e.target.value } : item
+                                ),
+                              }))
+                            }
+                            placeholder="Enter question..."
+                            className="flex-1 min-w-[140px] px-2.5 py-1.5 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-[#101216]"
+                          />
+                          <Select
+                            value={qMode}
+                            onValueChange={(val) => {
+                              const nextMode: 'single' | 'multiple' =
+                                val === 'multiple' ? 'multiple' : 'single';
+                              setQuiz((q) => ({
+                                ...q,
+                                questions: q.questions.map((item, i) =>
+                                  i === qIdx
+                                    ? {
+                                        ...item,
+                                        mode: nextMode,
+                                        correctIndices:
+                                          nextMode === 'single'
+                                            ? [item.correctIndices[0] ?? 0]
+                                            : item.correctIndices,
+                                      }
+                                    : item
+                                ),
+                              }));
+                            }}
+                          >
+                            <SelectTrigger
+                              aria-label={`Question ${qIdx + 1} type`}
+                              size="sm"
+                              className="w-32 bg-stone-50 dark:bg-[#101216] text-[11px] font-semibold"
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="single">Single Choice</SelectItem>
+                              <SelectItem value="multiple">Multiple Choice</SelectItem>
+                            </SelectContent>
+                          </Select>
+                          {quiz.questions.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setQuiz((q) => ({
+                                  ...q,
+                                  questions: q.questions.filter((_, i) => i !== qIdx),
+                                }))
+                              }
+                              className="text-stone-400 hover:text-red-600"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        <div className="space-y-1.5 pl-4">
+                          {qItem.options.map((opt, oIdx) => {
+                            const isCorrect = qItem.correctIndices.includes(oIdx);
+                            return (
+                              <div key={oIdx} className="flex items-center gap-2">
+                                <input
+                                  type={qMode === 'single' ? 'radio' : 'checkbox'}
+                                  name={`quiz-q-${qIdx}`}
+                                  checked={isCorrect}
+                                  title="Mark as correct answer"
+                                  onChange={() =>
+                                    setQuiz((q) => ({
+                                      ...q,
+                                      questions: q.questions.map((item, i) => {
+                                        if (i !== qIdx) return item;
+                                        const itemMode = item.mode ?? q.mode ?? 'single';
+                                        if (itemMode === 'single') {
+                                          return { ...item, correctIndices: [oIdx] };
+                                        }
+                                        const exists = item.correctIndices.includes(oIdx);
+                                        const next = exists
+                                          ? item.correctIndices.filter((c) => c !== oIdx)
+                                          : [...item.correctIndices, oIdx];
+                                        return {
+                                          ...item,
+                                          correctIndices: next.length > 0 ? next : [oIdx],
+                                        };
+                                      }),
+                                    }))
+                                  }
+                                  className="accent-[#9a3412]"
+                                />
+                                <input
+                                  type="text"
+                                  value={opt}
+                                  onChange={(e) =>
+                                    setQuiz((q) => ({
+                                      ...q,
+                                      questions: q.questions.map((item, i) =>
+                                        i === qIdx
+                                          ? {
+                                              ...item,
+                                              options: item.options.map((o, j) =>
+                                                j === oIdx ? e.target.value : o
+                                              ),
+                                            }
+                                          : item
+                                      ),
+                                    }))
+                                  }
+                                  placeholder={`Option ${oIdx + 1}`}
+                                  className="flex-1 px-2.5 py-1 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-[#101216]"
+                                />
+                                {qItem.options.length > 2 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setQuiz((q) => ({
+                                        ...q,
+                                        questions: q.questions.map((item, i) =>
+                                          i === qIdx
+                                            ? {
+                                                ...item,
+                                                options: item.options.filter(
+                                                  (_, j) => j !== oIdx
+                                                ),
+                                                correctIndices: [0],
+                                              }
+                                            : item
+                                        ),
+                                      }))
+                                    }
+                                    className="text-stone-400 hover:text-red-600"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                          {qItem.options.length < 6 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setQuiz((q) => ({
+                                  ...q,
+                                  questions: q.questions.map((item, i) =>
+                                    i === qIdx
+                                      ? { ...item, options: [...item.options, ''] }
+                                      : item
+                                  ),
+                                }))
+                              }
+                              className="text-[11px] font-semibold text-[#9a3412] dark:text-[#ea8c55]"
+                            >
+                              + Add option
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {quiz.questions.length < 10 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQuiz((q) => ({
+                          ...q,
+                          questions: [
+                            ...q.questions,
+                            {
+                              question: '',
+                              options: ['', ''],
+                              mode: 'single',
+                              correctIndices: [0],
+                            },
+                          ],
+                        }))
+                      }
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55]"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add question
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Builder: Q&A Accordion */}
+              {qaEnabled && (
+                <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/80 dark:bg-[#101216] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-stone-800 dark:text-stone-200">
+                      Q&amp;A Accordion
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQaItems([]);
+                        setQaEnabled(false);
+                      }}
+                      className="text-xs text-stone-400 hover:text-red-600"
+                    >
+                      Remove Q&amp;A
+                    </button>
+                  </div>
+                  {qaItems.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161922] p-2.5 space-y-1.5"
+                    >
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={item.question}
+                          onChange={(e) =>
+                            setQaItems((prev) =>
+                              prev.map((q, i) =>
+                                i === idx ? { ...q, question: e.target.value } : q
+                              )
+                            )
+                          }
+                          placeholder={`Question ${idx + 1}`}
+                          className="flex-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-[#101216]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setQaItems((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="text-stone-400 hover:text-red-600"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={item.answer}
+                        onChange={(e) =>
+                          setQaItems((prev) =>
+                            prev.map((q, i) =>
+                              i === idx ? { ...q, answer: e.target.value } : q
+                            )
+                          )
+                        }
+                        placeholder="Answer..."
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-[#101216]"
+                      />
+                    </div>
+                  ))}
+                  {qaItems.length < 12 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQaItems((prev) => [...prev, { question: '', answer: '' }])
+                      }
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55]"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Add Q&amp;A item
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Builder: Comparison (2 or 3 images) */}
+              {(comparisonEnabled || comparisonItems.length > 0) && (
+                <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/80 dark:bg-[#101216] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-stone-800 dark:text-stone-200">
+                      Image Comparison ({comparisonItems.length}/3 images — upload 2 or 3)
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {comparisonItems.length < 3 && (
+                        <button
+                          type="button"
+                          disabled={uploading}
+                          onClick={() => compareInputRef.current?.click()}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#9a3412] dark:bg-[#ea8c55] text-white dark:text-stone-950 text-[11px] font-semibold"
+                        >
+                          <Upload className="w-3 h-3" />
+                          Upload
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setComparisonItems([]);
+                          setComparisonEnabled(false);
+                        }}
+                        className="text-xs text-stone-400 hover:text-red-600"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                  {comparisonItems.length > 0 && (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {comparisonItems.map((c, idx) => (
+                        <div
+                          key={`${c.imageUrl}-${idx}`}
+                          className="rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922] overflow-hidden"
+                        >
+                          <div className="relative aspect-[4/3]">
+                            <img
+                              src={c.imageUrl}
+                              alt={c.label || `Compare ${idx + 1}`}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setComparisonItems((prev) =>
+                                  prev.filter((_, i) => i !== idx)
+                                )
+                              }
+                              className="absolute top-1 right-1 p-1 rounded-full bg-black/70 text-white hover:bg-red-600"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                          <input
+                            type="text"
+                            value={c.label || ''}
+                            onChange={(e) =>
+                              setComparisonItems((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, label: e.target.value } : item
+                                )
+                              )
+                            }
+                            placeholder={`Label ${idx + 1}`}
+                            className="w-full px-2 py-1 text-[11px] bg-transparent border-t border-stone-200 dark:border-stone-800 focus:outline-none"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              </div>
+
+              {/* 8 Attachment Icon-Only Buttons (White bg, borderless, compact, neutral gray) */}
+              <TooltipProvider delayDuration={150}>
+                <div className="flex flex-wrap items-center gap-0.5 px-0 py-0.5 bg-white dark:bg-[#161922]">
+                  {[
+                    {
+                      key: 'media',
+                      label: 'Photo & Video',
+                      ariaLabel: 'Photo & Video',
+                      icon: ImagePlus,
+                      needsUpload: true,
+                      active: mediaItems.length > 0,
+                      onClick: () => mediaInputRef.current?.click(),
+                    },
+                    {
+                      key: 'audio',
+                      label: 'Audio',
+                      ariaLabel: 'Audio',
+                      icon: Music,
+                      needsUpload: true,
+                      active: audioItems.length > 0,
+                      onClick: () => audioInputRef.current?.click(),
+                    },
+                    {
+                      key: 'document',
+                      label: 'Document',
+                      ariaLabel: 'Document',
+                      icon: FileUp,
+                      needsUpload: true,
+                      active: documents.length > 0,
+                      onClick: () => docInputRef.current?.click(),
+                    },
+                    {
+                      key: 'poll',
+                      label: 'Poll',
+                      ariaLabel: 'Poll',
+                      icon: BarChart2,
+                      needsUpload: false,
+                      active: pollEnabled || pollOptions.some((o) => o.trim().length > 0),
+                      onClick: () => setPollEnabled((v) => !v),
+                    },
+                    {
+                      key: 'chart',
+                      label: 'Chart',
+                      ariaLabel: 'Chart',
+                      icon: PieChart,
+                      needsUpload: false,
+                      active: chartEnabled,
+                      onClick: () => setChartEnabled((v) => !v),
+                    },
+                    {
+                      key: 'quiz',
+                      label: 'Quiz',
+                      ariaLabel: 'Quiz',
+                      icon: HelpCircle,
+                      needsUpload: false,
+                      active: quizEnabled,
+                      onClick: () => setQuizEnabled((v) => !v),
+                    },
+                    {
+                      key: 'qa',
+                      label: 'Q&A',
+                      ariaLabel: 'Q&A Accordion',
+                      icon: ListCollapse,
+                      needsUpload: false,
+                      active: qaEnabled || qaItems.length > 0,
+                      onClick: () => {
+                        setQaEnabled((v) => {
+                          const next = !v;
+                          if (next && qaItems.length === 0) {
+                            setQaItems([{ question: '', answer: '' }]);
+                          }
+                          return next;
+                        });
+                      },
+                    },
+                    {
+                      key: 'comparison',
+                      label: 'Comparison',
+                      ariaLabel: 'Image Comparison',
+                      icon: Columns2,
+                      needsUpload: false,
+                      active: comparisonEnabled || comparisonItems.length > 0,
+                      onClick: () => setComparisonEnabled((v) => !v),
+                    },
+                  ].map((btn) => {
+                    const Icon = btn.icon;
+                    return (
+                      <Tooltip key={btn.key}>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            disabled={btn.needsUpload ? uploading : false}
+                            onClick={btn.onClick}
+                            aria-label={btn.ariaLabel}
+                            className={
+                              btn.active
+                                ? 'text-[#9a3412] dark:text-[#ea8c55] hover:text-[#9a3412] dark:hover:text-[#ea8c55]'
+                                : 'text-stone-500 dark:text-stone-400'
+                            }
+                          >
+                            <Icon className="w-[18px] h-[18px]" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{btn.label}</TooltipContent>
+                      </Tooltip>
+                    );
+                  })}
+                  {uploading && (
+                    <Loader2 className="w-[18px] h-[18px] animate-spin text-stone-500 dark:text-stone-400 ml-1" />
+                  )}
+                </div>
+              </TooltipProvider>
+
+              {/* Hidden file inputs */}
+              <input
+                ref={mediaInputRef}
+                type="file"
+                accept="image/*,video/mp4,video/webm,video/quicktime"
+                multiple
+                onChange={(e) => void handleMediaFiles(e.target.files)}
+                className="hidden"
+              />
+              <input
+                ref={audioInputRef}
+                type="file"
+                accept="audio/*"
+                multiple
+                onChange={(e) => void handleAudioFiles(e.target.files)}
+                className="hidden"
+              />
+              <input
+                ref={docInputRef}
+                type="file"
+                accept=".pdf,.txt,.csv,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx"
+                multiple
+                onChange={(e) => void handleDocumentFiles(e.target.files)}
+                className="hidden"
+              />
+              <input
+                ref={compareInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={(e) => void handleComparisonFiles(e.target.files)}
+                className="hidden"
+              />
+            </div>
+          )}
+
+          {/* TEMPLATE 2: PRODUCT */}
+          {template === 'product' && (
+            <ProductCarouselBlock
+              products={products}
+              compact
+              interactive
+              onAddProduct={() => {
+                setEditingProductIdx(null);
+                setProdDraft({
+                  imageUrl: '',
+                  title: '',
+                  price: '',
+                  originalPrice: '',
+                  description: '',
+                  productUrl: '',
+                });
+                setProductDialogOpen(true);
+              }}
+              onEditProduct={(idx) => {
+                const prod = products[idx];
+                if (!prod) return;
+                setEditingProductIdx(idx);
+                setProdDraft(prod);
+                setProductDialogOpen(true);
+              }}
+              onDeleteProduct={(idx) =>
+                setProducts((prev) => prev.filter((_, i) => i !== idx))
+              }
+            />
+          )}
+
+          {/* TEMPLATE 3: INLINE ARTICLE (Only when embedded in Course or Topic dialog) */}
+          {template === 'article' && mode !== 'feed' && (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-stone-700 dark:text-stone-300">
+                  Article Markdown Editor
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setArticlePreview(false)}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-md ${
+                      !articlePreview
+                        ? 'bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55]'
+                        : 'text-stone-500'
+                    }`}
+                  >
+                    Write
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setArticlePreview(true)}
+                    className={`px-2.5 py-1 text-xs font-semibold rounded-md ${
+                      articlePreview
+                        ? 'bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55]'
+                        : 'text-stone-500'
+                    }`}
+                  >
+                    Preview
+                  </button>
+                </div>
+              </div>
+              {articlePreview ? (
+                <div
+                  className="prose prose-sm dark:prose-invert max-w-none min-h-36 p-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#101216]"
+                  dangerouslySetInnerHTML={{
+                    __html: markdownToHtml(articleMarkdown) || '<p>Nothing to preview yet.</p>',
+                  }}
+                />
+              ) : (
+                <textarea
+                  rows={6}
+                  value={articleMarkdown}
+                  onChange={(e) => setArticleMarkdown(e.target.value)}
+                  placeholder="Write your article in Markdown... (# Heading, **bold**, ```code```)"
+                  className="w-full px-3 py-2.5 text-sm font-mono rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50/70 dark:bg-[#101216] text-stone-900 dark:text-stone-100"
+                />
+              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {tags.map((t) => (
+                  <span
+                    key={t}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-100 dark:bg-stone-800 text-xs font-medium"
+                  >
+                    #{t}
+                    <button
+                      type="button"
+                      onClick={() => setTags((prev) => prev.filter((x) => x !== t))}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+                {tagInputOpen ? (
+                  <div className="inline-flex items-center gap-1">
+                    <input
+                      type="text"
+                      value={tagInput}
+                      onChange={(e) => setTagInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddTag();
+                        }
+                      }}
+                      placeholder="Tag name"
+                      className="w-28 px-2 py-0.5 text-xs rounded-md border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#161922]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddTag}
+                      className="text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55]"
+                    >
+                      Add
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setTagInputOpen(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 dark:border-stone-700 text-xs font-semibold text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Tags</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TEMPLATE 5: JOBS */}
+          {template === 'jobs' && (
+            <div className="space-y-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-[#101216] p-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  value={jobDraft.jobTitle}
+                  onChange={(e) =>
+                    setJobDraft((j) => ({ ...j, jobTitle: e.target.value }))
+                  }
+                  placeholder="Job title * (e.g., Senior Frontend Engineer)"
+                  className="px-3 py-2 text-xs font-semibold rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
+                />
+                <input
+                  type="text"
+                  value={jobDraft.subtitle || ''}
+                  onChange={(e) =>
+                    setJobDraft((j) => ({ ...j, subtitle: e.target.value }))
+                  }
+                  placeholder="Subtitle / Short role pitch"
+                  className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
+                />
+                <input
+                  type="text"
+                  value={jobDraft.company || ''}
+                  onChange={(e) =>
+                    setJobDraft((j) => ({ ...j, company: e.target.value }))
+                  }
+                  placeholder="Company name"
+                  className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
+                />
+                <input
+                  type="text"
+                  value={jobDraft.location || ''}
+                  onChange={(e) =>
+                    setJobDraft((j) => ({ ...j, location: e.target.value }))
+                  }
+                  placeholder="Location (e.g., San Francisco, CA or Worldwide)"
+                  className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
+                />
+                <Select
+                  value={jobDraft.jobType || 'Full-time'}
+                  onValueChange={(val) =>
+                    setJobDraft((j) => ({ ...j, jobType: val }))
+                  }
+                >
+                  <SelectTrigger aria-label="Job type" className="w-full h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Full-time">Full-time</SelectItem>
+                    <SelectItem value="Part-time">Part-time</SelectItem>
+                    <SelectItem value="Contract">Contract</SelectItem>
+                    <SelectItem value="Freelance">Freelance</SelectItem>
+                    <SelectItem value="Internship">Internship</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Select
+                  value={jobDraft.workMode || 'Remote'}
+                  onValueChange={(val) =>
+                    setJobDraft((j) => ({ ...j, workMode: val }))
+                  }
+                >
+                  <SelectTrigger aria-label="Work mode" className="w-full h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Remote">Remote</SelectItem>
+                    <SelectItem value="Hybrid">Hybrid</SelectItem>
+                    <SelectItem value="On-site">On-site</SelectItem>
+                  </SelectContent>
+                </Select>
+                <input
+                  type="text"
+                  value={jobDraft.salaryRange || ''}
+                  onChange={(e) =>
+                    setJobDraft((j) => ({ ...j, salaryRange: e.target.value }))
+                  }
+                  placeholder="Salary range (e.g., $120k - $150k)"
+                  className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
+                />
+                <input
+                  type="text"
+                  value={jobDraft.experienceLevel || ''}
+                  onChange={(e) =>
+                    setJobDraft((j) => ({ ...j, experienceLevel: e.target.value }))
+                  }
+                  placeholder="Experience level (e.g., Mid-Senior)"
+                  className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
+                />
+                <input
+                  type="url"
+                  value={jobDraft.applyUrl || ''}
+                  onChange={(e) =>
+                    setJobDraft((j) => ({ ...j, applyUrl: e.target.value }))
+                  }
+                  placeholder="Apply URL (https://...)"
+                  className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
+                />
+                <input
+                  type="email"
+                  value={jobDraft.applyEmail || ''}
+                  onChange={(e) =>
+                    setJobDraft((j) => ({ ...j, applyEmail: e.target.value }))
+                  }
+                  placeholder="Or Apply Email (jobs@company.com)"
+                  className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-stone-700 dark:text-stone-300">
+                    Job Description (Markdown)
+                  </label>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setJobPreviewMd(false)}
+                      className={`px-2 py-0.5 text-[11px] font-semibold rounded ${
+                        !jobPreviewMd
+                          ? 'bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55]'
+                          : 'text-stone-500'
+                      }`}
+                    >
+                      Write
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setJobPreviewMd(true)}
+                      className={`px-2 py-0.5 text-[11px] font-semibold rounded ${
+                        jobPreviewMd
+                          ? 'bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55]'
+                          : 'text-stone-500'
+                      }`}
+                    >
+                      Preview
+                    </button>
+                  </div>
+                </div>
+                {jobPreviewMd ? (
+                  <div
+                    className="prose prose-sm dark:prose-invert max-w-none min-h-28 p-3 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
+                    dangerouslySetInnerHTML={{
+                      __html:
+                        markdownToHtml(jobDraft.descriptionMarkdown) ||
+                        '<p>Add markdown job details...</p>',
+                    }}
+                  />
+                ) : (
+                  <textarea
+                    rows={5}
+                    value={jobDraft.descriptionMarkdown}
+                    onChange={(e) =>
+                      setJobDraft((j) => ({ ...j, descriptionMarkdown: e.target.value }))
+                    }
+                    placeholder="## Responsibilities&#10;- Build scalable features...&#10;&#10;## Requirements&#10;- 3+ years experience..."
+                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
+                  />
+                )}
+              </div>
+
+              {/* + Tags for Jobs */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {tags.map((t) => (
+                  <span
+                    key={t}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-700 text-xs"
+                  >
+                    #{t}
+                    <button
+                      type="button"
+                      onClick={() => setTags((prev) => prev.filter((x) => x !== t))}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+                {tagInputOpen ? (
+                  <div className="inline-flex items-center gap-1">
+                    <input
+                      type="text"
+                      value={tagInput}
+                      onChange={(e) => setTagInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddTag();
+                        }
+                      }}
+                      placeholder="Add skill/tag"
+                      className="w-28 px-2 py-0.5 text-xs rounded-md border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#161922]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddTag}
+                      className="text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55]"
+                    >
+                      Add
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setTagInputOpen(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922] text-xs font-semibold text-stone-600 dark:text-stone-300"
+                  >
+                    <Tag className="w-3 h-3" />
+                    <span>+ Tags</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {error && (
+            <p className="text-xs font-medium text-red-600 dark:text-red-400">{error}</p>
+          )}
+
+          {/* BOTTOM BAR: 5 Template Icon-Only Buttons (with Hover Tooltips) + Action Button */}
+          <div className="pt-2.5 border-t border-stone-100 dark:border-stone-800/80 flex flex-wrap items-center justify-between gap-2">
+            <TooltipProvider delayDuration={150}>
+              <div className="flex flex-wrap items-center gap-1">
+                {templateButtons.map((item) => {
+                  const Icon = item.icon;
+                  const active = template === item.id;
+                  return (
+                    <Tooltip key={item.id}>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={item.label}
+                          onClick={() => handleSelectTemplate(item.id)}
+                          className={
+                            active
+                              ? 'text-[#9a3412] dark:text-[#ea8c55] hover:text-[#9a3412] dark:hover:text-[#ea8c55]'
+                              : 'text-stone-600 dark:text-stone-300'
+                          }
+                        >
+                          <Icon className="w-5 h-5 shrink-0" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>{item.label}</TooltipContent>
+                    </Tooltip>
+                  );
+                })}
+              </div>
+            </TooltipProvider>
+
+            {mode !== 'embedded' && (
+              <div className="flex items-center gap-2 ml-auto">
+                {mode === 'topic' && onCancelTopic && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={onCancelTopic}
+                    className="h-8 text-xs font-semibold"
+                  >
+                    Cancel
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={submitting || uploading}
+                  onClick={() => void handlePublish()}
+                  className="h-8 px-4 text-xs font-semibold"
+                >
+                  {submitting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {mode === 'topic'
+                      ? 'Save Topic'
+                      : scheduledAt
+                        ? 'Schedule'
+                        : 'Post'}
+                  </span>
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ADD / EDIT PRODUCT DIALOG (For Product Template) */}
+      <Dialog
+        open={productDialogOpen}
+        onOpenChange={(nextOpen) => {
+          setProductDialogOpen(nextOpen);
+          if (!nextOpen) setEditingProductImage(false);
+        }}
+      >
+        <DialogContent aria-label="Add product" className="sm:max-w-md space-y-1">
+          <DialogHeader>
+            <DialogTitle>
+              {editingProductIdx !== null ? 'Edit Product' : 'Add Product'}
+            </DialogTitle>
+          </DialogHeader>
+
+          <input
+            ref={productImageInputRef}
+            type="file"
+            accept="image/*"
+            onChange={(e) => void handleProductImageUpload(e.target.files?.[0] || null)}
+            className="hidden"
+          />
+
+          <div className="space-y-2.5 pt-1">
+            {prodDraft.imageUrl ? (
+              <div className="relative aspect-[16/9] rounded-xl overflow-hidden border border-stone-200 dark:border-stone-700 group">
+                <img
+                  src={prodDraft.imageUrl}
+                  alt="Product preview"
+                  referrerPolicy="no-referrer"
+                  onClick={() => setEditingProductImage(true)}
+                  className="w-full h-full object-cover cursor-pointer"
+                />
+                <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setEditingProductImage(true)}
+                    aria-label="Edit product image"
+                    title="Edit product image"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/70 hover:bg-[#9a3412] text-white text-[11px] font-medium transition-colors"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProdDraft((p) => ({ ...p, imageUrl: '' }))}
+                    aria-label="Remove product image"
+                    title="Remove product image"
+                    className="p-1 rounded-full bg-black/70 hover:bg-red-600 text-white transition-colors"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => productImageInputRef.current?.click()}
+                className="w-full py-6 rounded-xl border border-dashed border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#101216] hover:border-[#9a3412] text-xs font-semibold text-stone-600 dark:text-stone-300 flex flex-col items-center gap-1.5"
+              >
+                {uploading ? (
+                  <Loader2 className="w-5 h-5 animate-spin text-[#9a3412]" />
+                ) : (
+                  <Upload className="w-5 h-5 text-[#9a3412] dark:text-[#ea8c55]" />
+                )}
+                <span>Upload Product Image</span>
+              </button>
+            )}
+
+            <Input
+              type="text"
+              value={prodDraft.title}
+              onChange={(e) => setProdDraft((p) => ({ ...p, title: e.target.value }))}
+              placeholder="Product title *"
+              className="h-8 text-xs bg-stone-50 dark:bg-[#101216]"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <Input
+                type="text"
+                value={prodDraft.price}
+                onChange={(e) => setProdDraft((p) => ({ ...p, price: e.target.value }))}
+                placeholder="Price * (e.g., $49)"
+                className="h-8 text-xs bg-stone-50 dark:bg-[#101216]"
+              />
+              <Input
+                type="text"
+                value={prodDraft.originalPrice || ''}
+                onChange={(e) =>
+                  setProdDraft((p) => ({ ...p, originalPrice: e.target.value }))
+                }
+                placeholder="Original price (optional)"
+                className="h-8 text-xs bg-stone-50 dark:bg-[#101216]"
+              />
+            </div>
+            <Textarea
+              rows={2}
+              value={prodDraft.description || ''}
+              onChange={(e) =>
+                setProdDraft((p) => ({ ...p, description: e.target.value }))
+              }
+              placeholder="Short product description..."
+              className="min-h-14 text-xs bg-stone-50 dark:bg-[#101216]"
+            />
+            <Input
+              type="url"
+              value={prodDraft.productUrl || ''}
+              onChange={(e) =>
+                setProdDraft((p) => ({ ...p, productUrl: e.target.value }))
+              }
+              placeholder="Product link URL (https://...)"
+              className="h-8 text-xs bg-stone-50 dark:bg-[#101216]"
+            />
+          </div>
+
+          <DialogFooter className="pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setProductDialogOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleSaveProductDialog}
+            >
+              {editingProductIdx !== null ? 'Update Product' : 'Add Product'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {/* IMAGE EDITOR MODAL */}
+      {editingMediaIdx !== null && mediaItems[editingMediaIdx]?.kind === 'image' && (
+        <ImageEditorModal
+          open={true}
+          imageSrc={resolveEditableImageSrc(mediaItems[editingMediaIdx].url)}
+          initialCaption={mediaItems[editingMediaIdx].caption || ''}
+          onClose={() => setEditingMediaIdx(null)}
+          onRemove={() => {
+            const targetIdx = editingMediaIdx;
+            setMediaItems((prev) => prev.filter((_, i) => i !== targetIdx));
+            setMediaCarouselIdx(0);
+            setEditingMediaIdx(null);
+          }}
+          onSave={async (blob, caption) => {
+            const targetIdx = editingMediaIdx;
+            const current = mediaItems[targetIdx];
+            if (!current) return;
+            const ext = blob.type === 'image/jpeg' ? 'jpg' : 'webp';
+            const editedFile = new File(
+              [blob],
+              current.name?.replace(/\.[^.]+$/, `.${ext}`) || `edited.${ext}`,
+              { type: blob.type || 'image/webp' }
+            );
+            const uploadedUrl = await uploadImageToR2(editedFile, 'inline', apiFetch);
+            localMediaUrlMapRef.current.set(uploadedUrl, URL.createObjectURL(blob));
+            setMediaItems((prev) =>
+              prev.map((item, i) =>
+                i === targetIdx ? { ...item, url: uploadedUrl, caption } : item
+              )
+            );
+            setEditingMediaIdx(null);
+          }}
+        />
+      )}
+
+      {/* PRODUCT IMAGE EDITOR MODAL */}
+      {editingProductImage && prodDraft.imageUrl && (
+        <ImageEditorModal
+          open={true}
+          imageSrc={resolveEditableImageSrc(prodDraft.imageUrl)}
+          hideCaption
+          onClose={() => setEditingProductImage(false)}
+          onRemove={() => {
+            setProdDraft((p) => ({ ...p, imageUrl: '' }));
+            setEditingProductImage(false);
+          }}
+          onSave={async (blob) => {
+            const ext = blob.type === 'image/jpeg' ? 'jpg' : 'webp';
+            const editedFile = new File([blob], `product-edited.${ext}`, {
+              type: blob.type || 'image/webp',
+            });
+            const uploadedUrl = await uploadImageToR2(editedFile, 'inline', apiFetch);
+            localMediaUrlMapRef.current.set(uploadedUrl, URL.createObjectURL(blob));
+            setProdDraft((p) => ({ ...p, imageUrl: uploadedUrl }));
+            setEditingProductImage(false);
+          }}
+        />
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,612 @@
+'use client';
+
+import {
+  Bookmark,
+  CalendarClock,
+  Check,
+  Edit3,
+  Heart,
+  Loader2,
+  Lock,
+  MessageSquare,
+  Repeat2,
+  Trash2,
+  UserCheck,
+  UserPlus,
+} from 'lucide-react';
+import Link from 'next/link';
+import PostTemplateRenderer, {
+  hasRenderableTemplateContent,
+} from '@/components/PostTemplateRenderer';
+import SafeImage from '@/components/SafeImage';
+import SharePostMenu from '@/components/SharePostMenu';
+import { Button } from '@/components/ui/button';
+import { getPostPath, getUserProfilePath } from '@/lib/sanitize';
+import type { BlogPost, PollVoteSummary } from '@/lib/types';
+
+function formatRelativeOrShortDate(iso: string) {
+  const date = new Date(iso);
+  const diffMs = Date.now() - date.getTime();
+  const diffHrs = Math.floor(diffMs / (1000 * 60 * 60));
+  if (diffHrs < 1) return 'Just now';
+  if (diffHrs < 24) return `${diffHrs}h ago`;
+  const diffDays = Math.floor(diffHrs / 24);
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+function AvatarBadge({
+  name,
+  photo,
+  size = 'md',
+}: {
+  name: string;
+  photo?: string;
+  size?: 'xs' | 'sm' | 'md';
+}) {
+  const initials =
+    name
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() || '')
+      .join('') || 'B';
+  const dim =
+    size === 'xs'
+      ? 'w-6 h-6 text-[10px]'
+      : size === 'sm'
+        ? 'w-8 h-8 text-xs'
+        : 'w-10 h-10 text-xs';
+
+  if (photo) {
+    return (
+      <img
+        src={photo}
+        alt={name}
+        referrerPolicy="no-referrer"
+        className={`${dim} rounded-full object-cover border border-stone-200 dark:border-stone-700 shrink-0`}
+      />
+    );
+  }
+  return (
+    <span
+      aria-hidden="true"
+      className={`${dim} rounded-full bg-[#9a3412] dark:bg-[#ea8c55] text-white dark:text-stone-950 font-semibold inline-flex items-center justify-center shrink-0`}
+    >
+      {initials}
+    </span>
+  );
+}
+
+interface FeedPostCardProps {
+  post: BlogPost;
+  viewerId?: number | null;
+  busyLike?: boolean;
+  busySave?: boolean;
+  busyFollow?: boolean;
+  editHref?: string;
+  onDelete?: (post: BlogPost) => void;
+  onSelectTag?: (tag: string) => void;
+  onToggleLike: (post: BlogPost) => void;
+  onToggleSave: (post: BlogPost) => void;
+  onOpenRepost: (post: BlogPost) => void;
+  onToggleFollow: (authorId: number) => void;
+  onPollVoted?: (targetPostId: number, nextSummary: PollVoteSummary) => void;
+}
+
+export default function FeedPostCard({
+  post,
+  viewerId = null,
+  busyLike = false,
+  busySave = false,
+  busyFollow = false,
+  editHref,
+  onDelete,
+  onSelectTag,
+  onToggleLike,
+  onToggleSave,
+  onOpenRepost,
+  onToggleFollow,
+  onPollVoted,
+}: FeedPostCardProps) {
+  const isOwnPost = viewerId === post.authorId;
+  const postUrl = getPostPath(post);
+  const embedded = post.repostOfId && post.repostedPost ? post.repostedPost : null;
+  const embeddedUrl = embedded
+    ? getPostPath({ id: embedded.id, slug: embedded.slug })
+    : postUrl;
+
+  const showOuterTemplate =
+    !embedded &&
+    hasRenderableTemplateContent(
+      post.templateType,
+      post.templateData,
+      post.courseLessons
+    );
+  const hasInlineMedia = (post.templateData?.media?.length ?? 0) > 0;
+  const showOuterCover =
+    !embedded &&
+    Boolean(post.coverImage) &&
+    !hasInlineMedia &&
+    post.templateType !== 'carousel' &&
+    post.templateType !== 'gallery' &&
+    post.templateType !== 'product';
+
+  const isScheduledFuture =
+    Boolean(post.scheduledAt) && Date.parse(post.scheduledAt!) > Date.now();
+
+  const repostCommentary = embedded ? post.subtitle.trim() : '';
+
+  return (
+    <article className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] shadow-2xs overflow-hidden">
+      {/* Header */}
+      <div className="px-5 pt-4 pb-3 flex items-start justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <Link
+            href={getUserProfilePath({
+              id: post.authorId,
+              username: post.authorUsername,
+            })}
+            aria-label={`View ${post.authorName}'s profile`}
+            className="shrink-0"
+          >
+            <AvatarBadge name={post.authorName} photo={post.authorPhoto} />
+          </Link>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <Link
+                href={getUserProfilePath({
+                  id: post.authorId,
+                  username: post.authorUsername,
+                })}
+                className="text-sm font-semibold text-stone-950 dark:text-stone-50 hover:text-[#9a3412] dark:hover:text-[#ea8c55] hover:underline truncate transition-colors"
+              >
+                {post.authorName}
+              </Link>
+              {embedded ? (
+                <span className="inline-flex items-center gap-1 text-xs text-stone-500 dark:text-stone-400">
+                  <Repeat2 className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55]" />
+                  <span>reposted</span>
+                </span>
+              ) : (
+                typeof post.authorFollowersCount === 'number' &&
+                post.authorFollowersCount > 0 && (
+                  <span className="text-xs text-stone-500 dark:text-stone-400 tabular-nums">
+                    · {post.authorFollowersCount.toLocaleString()} followers
+                  </span>
+                )
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+              <span>{formatRelativeOrShortDate(post.publishedAt)}</span>
+              {!embedded && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">
+                    {post.readingTimeMinutes} min read
+                  </span>
+                </>
+              )}
+              {post.visibility === 'only_me' && (
+                <span
+                  title="Only visible to you"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-[11px] font-medium text-stone-600 dark:text-stone-300"
+                >
+                  <Lock className="w-3 h-3" />
+                  <span>Only me</span>
+                </span>
+              )}
+              {post.visibility === 'specific' && (
+                <span
+                  title="Visible to specific people"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-[11px] font-medium text-stone-600 dark:text-stone-300"
+                >
+                  <UserCheck className="w-3 h-3" />
+                  <span>Specific</span>
+                </span>
+              )}
+              {isScheduledFuture && post.scheduledAt && (
+                <span
+                  title={`Scheduled for ${new Date(post.scheduledAt).toLocaleString()}`}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100/80 dark:bg-amber-950/50 text-[11px] font-medium text-amber-800 dark:text-amber-300"
+                >
+                  <CalendarClock className="w-3 h-3" />
+                  <span>
+                    Scheduled{' '}
+                    {new Date(post.scheduledAt).toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                    })}
+                  </span>
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {!isOwnPost ? (
+          <Button
+            type="button"
+            variant={post.authorFollowedByMe ? 'secondary' : 'outline'}
+            size="xs"
+            disabled={busyFollow}
+            onClick={() => onToggleFollow(post.authorId)}
+            className={
+              post.authorFollowedByMe
+                ? 'h-8 px-3 font-semibold'
+                : 'h-8 px-3 font-semibold border-[#9a3412]/30 dark:border-[#ea8c55]/40 text-[#9a3412] dark:text-[#ea8c55] hover:bg-[#9a3412]/5 dark:hover:bg-[#ea8c55]/10'
+            }
+          >
+            {busyFollow ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : post.authorFollowedByMe ? (
+              <Check className="w-3.5 h-3.5" />
+            ) : (
+              <UserPlus className="w-3.5 h-3.5" />
+            )}
+            <span>{post.authorFollowedByMe ? 'Following' : 'Follow'}</span>
+          </Button>
+        ) : (
+          (editHref || onDelete) && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              {editHref && (
+                <Button asChild variant="outline" size="xs" className="h-8 px-2.5">
+                  <Link href={editHref}>
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Edit</span>
+                  </Link>
+                </Button>
+              )}
+              {onDelete && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  onClick={() => onDelete(post)}
+                  aria-label={`Delete ${post.title || 'post'}`}
+                  className="text-stone-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </Button>
+              )}
+            </div>
+          )
+        )}
+      </div>
+
+      {/* FB-Style Repost Body + Embedded Original Post */}
+      {embedded ? (
+        <div className="px-5 pb-4 space-y-3">
+          {repostCommentary && (
+            <p className="text-sm text-stone-800 dark:text-stone-200 leading-relaxed whitespace-pre-wrap">
+              {repostCommentary}
+            </p>
+          )}
+
+          <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/80 dark:bg-[#101216] overflow-hidden">
+            <div className="p-4 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400">
+                <Link
+                  href={getUserProfilePath({
+                    id: embedded.authorId,
+                    username: embedded.authorUsername,
+                  })}
+                  className="inline-flex items-center gap-1.5 font-semibold text-stone-800 dark:text-stone-200 hover:text-[#9a3412] dark:hover:text-[#ea8c55]"
+                >
+                  <AvatarBadge
+                    name={embedded.authorName}
+                    photo={embedded.authorPhoto}
+                    size="xs"
+                  />
+                  <span>{embedded.authorName}</span>
+                </Link>
+                <span aria-hidden="true">·</span>
+                <span>{formatRelativeOrShortDate(embedded.publishedAt)}</span>
+              </div>
+
+              {(() => {
+                const isEmbeddedTitled =
+                  embedded.templateType === 'article' ||
+                  embedded.templateType === 'course' ||
+                  embedded.templateType === 'jobs';
+                const embTitle = embedded.title.trim();
+                const rawSummary = (embedded.subtitle || embedded.excerpt || '').trim();
+
+                if (!isEmbeddedTitled) {
+                  const embBody =
+                    (embedded.excerpt || embedded.subtitle || embTitle).trim() || embTitle;
+                  return embBody ? (
+                    <Link href={embeddedUrl} className="block group">
+                      <p className="text-sm font-normal text-stone-800 dark:text-stone-200 leading-relaxed line-clamp-3 group-hover:text-stone-950 dark:group-hover:text-white transition-colors">
+                        {embBody}
+                      </p>
+                    </Link>
+                  ) : null;
+                }
+
+                const summary =
+                  embTitle && rawSummary.toLowerCase() === embTitle.toLowerCase()
+                    ? ''
+                    : embTitle && rawSummary.startsWith(embTitle)
+                      ? rawSummary.slice(embTitle.length).replace(/^[\s.:—-]+/, '')
+                      : rawSummary;
+
+                return (
+                  <>
+                    {embTitle && (
+                      <Link href={embeddedUrl} className="group block">
+                        <h3 className="font-display text-lg font-semibold text-stone-950 dark:text-stone-50 leading-snug group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55] transition-colors">
+                          {embTitle}
+                        </h3>
+                      </Link>
+                    )}
+                    {summary && (
+                      <p className="text-sm text-stone-600 dark:text-stone-300 leading-relaxed line-clamp-2">
+                        {summary}
+                      </p>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+
+            {hasRenderableTemplateContent(
+              embedded.templateType,
+              embedded.templateData
+            ) ? (
+              <div className="px-4 pb-4">
+                <PostTemplateRenderer
+                  postId={embedded.id}
+                  templateType={embedded.templateType}
+                  templateData={embedded.templateData}
+                  pollResults={embedded.pollResults ?? null}
+                  compact
+                  onPollVoted={(nextSummary) => onPollVoted?.(embedded.id, nextSummary)}
+                />
+              </div>
+            ) : embedded.coverImage ? (
+              <Link
+                href={embeddedUrl}
+                className="block aspect-[16/9] border-t border-stone-200/80 dark:border-stone-800 overflow-hidden group"
+              >
+                <SafeImage
+                  src={embedded.coverImage}
+                  alt={embedded.title}
+                  fallbackLabel={embedded.title}
+                  className="w-full h-full object-cover group-hover:scale-[1.015] transition-transform duration-300"
+                />
+              </Link>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Standard Post Text / Titled Card Header & Tags */}
+          {(() => {
+            const isTitledPost =
+              post.templateType === 'article' ||
+              post.templateType === 'course' ||
+              post.templateType === 'jobs';
+            const trimmedTitle = post.title.trim();
+            const rawSummary = (post.subtitle || post.excerpt || '').trim();
+            const summary =
+              trimmedTitle && rawSummary.toLowerCase() === trimmedTitle.toLowerCase()
+                ? ''
+                : trimmedTitle && rawSummary.startsWith(trimmedTitle)
+                  ? rawSummary.slice(trimmedTitle.length).replace(/^[\s.:—-]+/, '')
+                  : rawSummary;
+            const normalBodyText = isTitledPost
+              ? ''
+              : (post.excerpt || post.subtitle || trimmedTitle).trim() || trimmedTitle;
+            const hasMetaChips =
+              (post.tags?.length ?? 0) > 0 || (post.mentions?.length ?? 0) > 0;
+
+            if (isTitledPost && !trimmedTitle && !summary && !hasMetaChips) {
+              return null;
+            }
+            if (!isTitledPost && !normalBodyText && !hasMetaChips) {
+              return null;
+            }
+
+            return (
+              <div className="px-5 pb-3">
+                {isTitledPost ? (
+                  <>
+                    {trimmedTitle && (
+                      <Link href={postUrl} className="group block">
+                        <h3 className="font-display text-xl sm:text-[22px] font-semibold text-stone-950 dark:text-stone-50 leading-snug group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55] transition-colors">
+                          {trimmedTitle}
+                        </h3>
+                      </Link>
+                    )}
+                    {summary && (
+                      <p
+                        className={`${
+                          trimmedTitle ? 'mt-1.5' : ''
+                        } text-sm text-stone-600 dark:text-stone-300 leading-relaxed line-clamp-3`}
+                      >
+                        {summary}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  normalBodyText && (
+                    <Link href={postUrl} className="block group">
+                      <p className="text-[15px] font-normal text-stone-800 dark:text-stone-200 leading-relaxed line-clamp-4 group-hover:text-stone-950 dark:group-hover:text-white transition-colors">
+                        {normalBodyText}
+                      </p>
+                    </Link>
+                  )
+                )}
+                {hasMetaChips && (
+                  <div
+                    className={`${
+                      (isTitledPost ? trimmedTitle || summary : normalBodyText)
+                        ? 'mt-2.5'
+                        : ''
+                    } flex flex-wrap items-center gap-2.5 text-xs font-semibold text-stone-600 dark:text-stone-300`}
+                  >
+                    {post.tags.map((tag) =>
+                      onSelectTag ? (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => onSelectTag(tag)}
+                          className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] hover:underline"
+                        >
+                          #{tag}
+                        </button>
+                      ) : (
+                        <Link
+                          key={tag}
+                          href={`/?tag=${encodeURIComponent(tag)}`}
+                          className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] hover:underline"
+                        >
+                          #{tag}
+                        </Link>
+                      )
+                    )}
+                    {(post.mentions ?? []).map((handle) => (
+                      <Link
+                        key={`mention-${handle}`}
+                        href={`/u/${encodeURIComponent(handle)}`}
+                        className="text-[#9a3412] dark:text-[#ea8c55] hover:underline"
+                      >
+                        @{handle}
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {showOuterTemplate && (
+            <PostTemplateRenderer
+              postId={post.id}
+              templateType={post.templateType}
+              templateData={post.templateData}
+              courseLessons={post.courseLessons}
+              pollResults={post.pollResults ?? null}
+              onPollVoted={(nextSummary) => onPollVoted?.(post.id, nextSummary)}
+            />
+          )}
+
+          {showOuterCover && (
+            <Link
+              href={postUrl}
+              className="block aspect-[16/9] border-y border-stone-200/80 dark:border-stone-800 overflow-hidden group"
+            >
+              <SafeImage
+                src={post.coverImage}
+                alt={post.title}
+                fallbackLabel={post.title}
+                className="w-full h-full object-cover group-hover:scale-[1.015] transition-transform duration-300"
+              />
+            </Link>
+          )}
+        </>
+      )}
+
+      {/* Counts Summary Strip */}
+      <div className="px-5 py-2 flex items-center justify-between text-xs text-stone-500 dark:text-stone-400 tabular-nums border-t border-stone-100 dark:border-stone-800/70">
+        <div className="flex items-center gap-2.5 sm:gap-3">
+          <span>{post.likesCount.toLocaleString()} likes</span>
+          <span aria-hidden="true">·</span>
+          <span>{post.commentsCount.toLocaleString()} comments</span>
+          {post.repostsCount > 0 && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{post.repostsCount.toLocaleString()} reposts</span>
+            </>
+          )}
+        </div>
+        <span>{post.viewsCount.toLocaleString()} views</span>
+      </div>
+
+      {/* Action Bar: Mobile = Icon-only, Desktop (sm+) = Icon + Label */}
+      <div className="px-2 sm:px-3 py-1.5 border-t border-stone-200/80 dark:border-stone-800 flex items-center justify-between gap-1">
+        <button
+          type="button"
+          disabled={busyLike}
+          onClick={() => onToggleLike(post)}
+          aria-label={post.likedByMe ? 'Unlike post' : 'Like post'}
+          className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium transition-colors disabled:opacity-75 ${
+            post.likedByMe
+              ? 'text-[#9a3412] dark:text-[#ea8c55] bg-[#9a3412]/10 dark:bg-[#ea8c55]/15'
+              : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+          }`}
+        >
+          {busyLike ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Heart className={`w-4 h-4 ${post.likedByMe ? 'fill-current' : ''}`} />
+          )}
+          <span className="hidden sm:inline">Like</span>
+        </button>
+
+        <Link
+          href={getPostPath(post, 'discussion')}
+          aria-label="Comments"
+          className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+        >
+          <MessageSquare className="w-4 h-4" />
+          <span className="hidden sm:inline">Comment</span>
+        </Link>
+
+        {viewerId !== post.authorId &&
+          (!embedded || viewerId !== embedded.authorId) && (
+            <button
+              type="button"
+              onClick={() => onOpenRepost(post)}
+              aria-label={post.repostedByMe ? 'Manage repost' : 'Repost to feed'}
+              title={post.repostedByMe ? 'Manage or remove repost' : 'Share to your feed'}
+              className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+                post.repostedByMe
+                  ? 'text-[#9a3412] dark:text-[#ea8c55] bg-[#9a3412]/10 dark:bg-[#ea8c55]/15'
+                  : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+              }`}
+            >
+              <Repeat2 className="w-4 h-4" />
+              <span className="hidden sm:inline">
+                {post.repostedByMe ? 'Reposted' : 'Repost'}
+              </span>
+            </button>
+          )}
+
+        <button
+          type="button"
+          disabled={busySave}
+          onClick={() => onToggleSave(post)}
+          aria-label={post.savedByMe ? 'Remove from saved' : 'Save post'}
+          className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium transition-colors disabled:opacity-75 ${
+            post.savedByMe
+              ? 'text-[#9a3412] dark:text-[#ea8c55] bg-[#9a3412]/10 dark:bg-[#ea8c55]/15'
+              : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+          }`}
+        >
+          {busySave ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Bookmark className={`w-4 h-4 ${post.savedByMe ? 'fill-current' : ''}`} />
+          )}
+          <span className="hidden sm:inline">
+            {post.savedByMe ? 'Saved' : 'Save'}
+          </span>
+        </button>
+
+        <div className="flex-1 flex items-center justify-center">
+          <SharePostMenu
+            postId={embedded ? embedded.id : post.id}
+            postSlug={embedded ? embedded.slug : post.slug}
+            title={(embedded ? embedded.title : post.title) || 'Post'}
+            compact
+          />
+        </div>
+      </div>
+    </article>
+  );
+}
