@@ -398,6 +398,14 @@ export default function FeedPostCard({
                 : trimmedTitle && rawSummary.startsWith(trimmedTitle)
                   ? rawSummary.slice(trimmedTitle.length).replace(/^[\s.:—-]+/, '')
                   : rawSummary;
+            const hasRichHtml =
+              !isTitledPost &&
+              Boolean(
+                post.contentHtml &&
+                  /<(h[1-6]|ul|ol|li|pre|code|blockquote|strong|em|b|i|a|hr|table)\b/i.test(
+                    post.contentHtml
+                  )
+              );
             const normalBodyText = isTitledPost
               ? ''
               : (post.excerpt || post.subtitle || trimmedTitle).trim() || trimmedTitle;
@@ -407,7 +415,7 @@ export default function FeedPostCard({
             if (isTitledPost && !trimmedTitle && !summary && !hasMetaChips) {
               return null;
             }
-            if (!isTitledPost && !normalBodyText && !hasMetaChips) {
+            if (!isTitledPost && !hasRichHtml && !normalBodyText && !hasMetaChips) {
               return null;
             }
 
@@ -432,6 +440,19 @@ export default function FeedPostCard({
                       </p>
                     )}
                   </>
+                ) : hasRichHtml ? (
+                  <div className="space-y-1.5">
+                    <div
+                      className="editorial-prose editorial-prose-compact max-h-72 overflow-hidden"
+                      dangerouslySetInnerHTML={{ __html: post.contentHtml || '' }}
+                    />
+                    <Link
+                      href={postUrl}
+                      className="inline-block text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55] hover:underline"
+                    >
+                      Read post
+                    </Link>
+                  </div>
                 ) : (
                   normalBodyText && (
                     <Link href={postUrl} className="block group">
@@ -447,7 +468,7 @@ export default function FeedPostCard({
                       (isTitledPost ? trimmedTitle || summary : normalBodyText)
                         ? 'mt-2.5'
                         : ''
-                    } flex flex-wrap items-center gap-2.5 text-xs font-semibold text-stone-600 dark:text-stone-300`}
+                    } flex flex-wrap items-center gap-2.5 text-xs font-bold text-stone-700 dark:text-stone-200`}
                   >
                     {post.tags.map((tag) =>
                       onSelectTag ? (

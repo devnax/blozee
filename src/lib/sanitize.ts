@@ -407,12 +407,23 @@ export function normalizeAllowedUserIds(raw: unknown): number[] {
   return out;
 }
 
+function stripNonTagSegments(text: string): string {
+  return (text || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`]*`/g, ' ')
+    .replace(/&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, ' ');
+}
+
 export function extractHashtagsFromText(text: string): string[] {
-  const matches = text.match(/#([a-zA-Z0-9][a-zA-Z0-9_-]{0,30})/g) || [];
+  const cleaned = stripNonTagSegments(text);
+  const regex = /(?:^|\s)#([a-zA-Z][a-zA-Z0-9_-]{0,30})(?=$|[\s.,!?;:)\]"'])/g;
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const raw of matches) {
-    const tag = raw.slice(1).toLowerCase();
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(cleaned)) !== null) {
+    const tag = match[1].toLowerCase();
     if (!tag || seen.has(tag)) continue;
     seen.add(tag);
     out.push(tag);
@@ -422,11 +433,13 @@ export function extractHashtagsFromText(text: string): string[] {
 }
 
 export function extractMentionsFromText(text: string): string[] {
-  const matches = text.match(/@([a-zA-Z0-9][a-zA-Z0-9_-]{1,29})/g) || [];
+  const cleaned = stripNonTagSegments(text);
+  const regex = /(?:^|\s)@([a-zA-Z0-9][a-zA-Z0-9_-]{1,29})(?=$|[\s.,!?;:)\]"'])/g;
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const raw of matches) {
-    const handle = raw.slice(1).toLowerCase();
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(cleaned)) !== null) {
+    const handle = match[1].toLowerCase();
     if (!handle || seen.has(handle)) continue;
     seen.add(handle);
     out.push(handle);

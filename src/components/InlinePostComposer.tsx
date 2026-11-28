@@ -3,12 +3,12 @@
 import {
   BarChart2,
   Briefcase,
-  CalendarClock,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Columns2,
+  FileCode2,
   FileText,
   FileUp,
   Globe,
@@ -61,6 +61,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { ScheduleDateTimePicker } from '@/components/ui/date-time-picker';
 import {
   Tooltip,
   TooltipContent,
@@ -162,15 +163,17 @@ export default function InlinePostComposer({
   const [visibility, setVisibility] = useState<PostVisibility>('public');
   const [visibilityMenuOpen, setVisibilityMenuOpen] = useState(false);
   const [allowedUserIds, setAllowedUserIds] = useState<number[]>([]);
-  const [scheduleOpen, setScheduleOpen] = useState(false);
+
   const [scheduledAt, setScheduledAt] = useState('');
 
   // Connections for @mentions & Specific User visibility
   const [connections, setConnections] = useState<FollowConnectionUser[]>([]);
   const [connectionsLoaded, setConnectionsLoaded] = useState(false);
 
-  // Common post/product text input + mention autocomplete
+  // Common post/product text input + mention autocomplete + markdown toggle
   const [bodyText, setBodyText] = useState('');
+  const [markdownMode, setMarkdownMode] = useState(false);
+  const [markdownPreview, setMarkdownPreview] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [topicTitle, setTopicTitle] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -258,31 +261,7 @@ export default function InlinePostComposer({
   const docInputRef = useRef<HTMLInputElement>(null);
   const compareInputRef = useRef<HTMLInputElement>(null);
   const productImageInputRef = useRef<HTMLInputElement>(null);
-  const scheduleWrapperRef = useRef<HTMLDivElement>(null);
-  const scheduleInputRef = useRef<HTMLInputElement>(null);
-  const layoutMenuRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!scheduleOpen && !layoutPickerOpen) return;
-    const handleOutsideClick = (e: MouseEvent) => {
-      if (
-        scheduleOpen &&
-        scheduleWrapperRef.current &&
-        !scheduleWrapperRef.current.contains(e.target as Node)
-      ) {
-        setScheduleOpen(false);
-      }
-      if (
-        layoutPickerOpen &&
-        layoutMenuRef.current &&
-        !layoutMenuRef.current.contains(e.target as Node)
-      ) {
-        setLayoutPickerOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, [scheduleOpen, layoutPickerOpen]);
 
   // Load user's followers & following once when expanded
   useEffect(() => {
@@ -384,8 +363,13 @@ export default function InlinePostComposer({
     return {
       templateType: 'post',
       templateData: td,
-      contentHtml: plainTextToParagraphHtml(bodyText),
-      title: topicTitle.trim() || bodyText.trim().split('\n')[0]?.slice(0, 120) || '',
+      contentHtml: markdownMode
+        ? markdownToHtml(bodyText)
+        : plainTextToParagraphHtml(bodyText),
+      title:
+        topicTitle.trim() ||
+        bodyText.trim().split('\n')[0]?.replace(/^#+\s*/, '').slice(0, 120) ||
+        '',
       subtitle: '',
     };
   }, [
@@ -397,6 +381,7 @@ export default function InlinePostComposer({
     comparisonItems,
     documents,
     jobDraft,
+    markdownMode,
     mediaItems,
     mediaLayout,
     pollEnabled,
@@ -440,7 +425,8 @@ export default function InlinePostComposer({
     const el = textareaRef.current;
     if (el) {
       el.style.height = 'auto';
-      el.style.height = `${el.scrollHeight}px`;
+      const nextHeight = markdownMode ? Math.min(el.scrollHeight, 288) : el.scrollHeight;
+      el.style.height = `${nextHeight}px`;
     }
     const cursor = textareaRef.current?.selectionStart ?? val.length;
     const beforeCursor = val.slice(0, cursor);
@@ -712,7 +698,8 @@ export default function InlinePostComposer({
       descriptionMarkdown: '',
     });
     setScheduledAt('');
-    setScheduleOpen(false);
+    setMarkdownMode(false);
+    setMarkdownPreview(false);
     setVisibility('public');
     setAllowedUserIds([]);
     setError('');
@@ -757,6 +744,8 @@ export default function InlinePostComposer({
         body: JSON.stringify({
           title: built.title,
           subtitle: built.subtitle,
+          contentType: template === 'post' && markdownMode ? 'markdown' : 'text',
+          content: template === 'post' ? bodyText : built.contentHtml,
           contentHtml: built.contentHtml,
           category: template === 'jobs' ? 'Business' : 'Essays',
           tags: mergedTags,
@@ -810,7 +799,6 @@ export default function InlinePostComposer({
   const templateButtons = [
     { id: 'post' as const, label: 'Post', icon: MessageSquareText },
     { id: 'product' as const, label: 'Product', icon: ShoppingBag },
-    { id: 'article' as const, label: 'Article', icon: FileText },
     ...(!hideCourseTemplate
       ? [{ id: 'course' as const, label: 'Course', icon: GraduationCap }]
       : []),
@@ -864,7 +852,7 @@ export default function InlinePostComposer({
             >
               {user
                 ? `What's on your mind, ${firstName}?`
-                : 'Share a post, product, article, course, or job...'}
+                : 'Share a post, product, course, or job...'}
             </button>
           </div>
 
@@ -970,116 +958,17 @@ export default function InlinePostComposer({
                 </div>
               </div>
 
-              {/* Top Right: Schedule Control (Icon -> Calendar -> Date Pill + Remove) + Close toggle */}
-              <div ref={scheduleWrapperRef} className="flex items-center gap-1.5 shrink-0">
-                {scheduleOpen ? (
-                  <div className="inline-flex items-center gap-1 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#101216] px-2 py-1">
-                    <input
-                      ref={scheduleInputRef}
-                      type="datetime-local"
-                      aria-label="Schedule date and time"
-                      value={scheduledAt}
-                      onChange={(e) => setScheduledAt(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === 'Escape') {
-                          e.preventDefault();
-                          setScheduleOpen(false);
-                        }
-                      }}
-                      className="text-xs bg-transparent text-stone-900 dark:text-stone-100 focus:outline-none"
-                    />
-                    {scheduledAt ? (
-                      <button
-                        type="button"
-                        onClick={() => setScheduleOpen(false)}
-                        aria-label="Done scheduling"
-                        className="p-0.5 rounded text-[#9a3412] dark:text-[#ea8c55] hover:bg-stone-100 dark:hover:bg-stone-800"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setScheduleOpen(false)}
-                        aria-label="Close calendar"
-                        className="p-0.5 rounded text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                ) : scheduledAt ? (
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55] text-xs font-semibold">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScheduleOpen(true);
-                        setTimeout(() => {
-                          scheduleInputRef.current?.focus();
-                          try {
-                            scheduleInputRef.current?.showPicker?.();
-                          } catch {
-                            // Ignore browsers blocking programmatic picker
-                          }
-                        }, 20);
-                      }}
-                      title="Change scheduled date"
-                      className="hover:underline"
-                    >
-                      {Number.isNaN(Date.parse(scheduledAt))
-                        ? scheduledAt
-                        : new Date(scheduledAt).toLocaleString('en-US', {
-                            month: 'short',
-                            day: 'numeric',
-                            hour: 'numeric',
-                            minute: '2-digit',
-                          })}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setScheduledAt('');
-                        setScheduleOpen(false);
-                      }}
-                      aria-label="Remove schedule"
-                      title="Remove schedule"
-                      className="p-0.5 rounded hover:bg-[#9a3412]/15 dark:hover:bg-[#ea8c55]/25"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setScheduleOpen(true);
-                      setTimeout(() => {
-                        scheduleInputRef.current?.focus();
-                        try {
-                          scheduleInputRef.current?.showPicker?.();
-                        } catch {
-                          // Ignore browsers blocking programmatic picker
-                        }
-                      }, 20);
-                    }}
-                    aria-label="Schedule post"
-                    className="relative group inline-flex items-center justify-center p-1.5 rounded-lg text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
-                  >
-                    <CalendarClock className="w-5 h-5" />
-                    <span
-                      role="tooltip"
-                      className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2 py-1 rounded-md bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-950 text-[11px] font-medium whitespace-nowrap opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-visible:opacity-100 group-focus-visible:visible transition-opacity shadow-md z-40"
-                    >
-                      Schedule post
-                    </span>
-                  </button>
-                )}
+              {/* Top Right: Schedule Control + Close toggle */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <ScheduleDateTimePicker
+                  value={scheduledAt}
+                  onChange={setScheduledAt}
+                />
                 <button
                   type="button"
                   onClick={() => {
                     setExpanded(false);
                     setVisibilityMenuOpen(false);
-                    setScheduleOpen(false);
                   }}
                   aria-label="Collapse composer"
                   className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
@@ -1148,18 +1037,74 @@ export default function InlinePostComposer({
           {/* TEMPLATE 1: POST (DEFAULT) & TEMPLATE 2: PRODUCT TEXT INPUT */}
           {(template === 'post' || template === 'product' || template === 'course') && (
             <div className="relative">
-              <textarea
-                ref={textareaRef}
-                value={bodyText}
-                onChange={(e) => handleBodyTextChange(e.target.value)}
-                rows={1}
-                placeholder={
-                  template === 'product'
-                    ? 'Write about your products...'
-                    : `What's on your mind, ${firstName}?`
-                }
-                className="w-full px-0 py-0 text-base leading-6 border-0 bg-transparent text-stone-950 dark:text-stone-50 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-0 resize-none overflow-hidden"
-              />
+              {template === 'post' && markdownMode ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55]">
+                      <FileCode2 className="w-3.5 h-3.5" />
+                      Markdown
+                    </span>
+                    <div className="inline-flex items-center gap-1 rounded-lg bg-stone-100 dark:bg-[#101216] p-0.5">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => setMarkdownPreview(false)}
+                        className={
+                          !markdownPreview
+                            ? 'bg-white dark:bg-[#1e222d] text-[#9a3412] dark:text-[#ea8c55] shadow-2xs font-semibold'
+                            : 'text-stone-500 dark:text-stone-400'
+                        }
+                      >
+                        Write
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => setMarkdownPreview(true)}
+                        className={
+                          markdownPreview
+                            ? 'bg-white dark:bg-[#1e222d] text-[#9a3412] dark:text-[#ea8c55] shadow-2xs font-semibold'
+                            : 'text-stone-500 dark:text-stone-400'
+                        }
+                      >
+                        Preview
+                      </Button>
+                    </div>
+                  </div>
+                  {markdownPreview ? (
+                    <div
+                      className="editorial-prose editorial-prose-compact min-h-24 max-h-72 overflow-y-auto py-1 bg-transparent"
+                      dangerouslySetInnerHTML={{
+                        __html: markdownToHtml(bodyText) || '<p>Nothing to preview yet.</p>',
+                      }}
+                    />
+                  ) : (
+                    <textarea
+                      ref={textareaRef}
+                      value={bodyText}
+                      onChange={(e) => handleBodyTextChange(e.target.value)}
+                      rows={5}
+                      placeholder="Write your post in Markdown... (# Heading, **bold**, *italic*, ```code```)"
+                      className="w-full min-h-24 max-h-72 px-0 py-0 text-sm font-mono leading-6 border-0 bg-transparent text-stone-950 dark:text-stone-50 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-0 resize-none overflow-y-auto"
+                    />
+                  )}
+                </div>
+              ) : (
+                <textarea
+                  ref={textareaRef}
+                  value={bodyText}
+                  onChange={(e) => handleBodyTextChange(e.target.value)}
+                  rows={1}
+                  placeholder={
+                    template === 'product'
+                      ? 'Write about your products...'
+                      : `What's on your mind, ${firstName}?`
+                  }
+                  className="w-full px-0 py-0 text-base leading-6 border-0 bg-transparent text-stone-950 dark:text-stone-50 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-0 resize-none overflow-hidden"
+                />
+              )}
 
               {/* @Mention Followers Autocomplete Dropdown */}
               {mentionSuggestions.length > 0 && (
@@ -2120,6 +2065,22 @@ export default function InlinePostComposer({
                       needsUpload: true,
                       active: documents.length > 0,
                       onClick: () => docInputRef.current?.click(),
+                    },
+                    {
+                      key: 'markdown',
+                      label: markdownMode ? 'Markdown (On)' : 'Markdown',
+                      ariaLabel: 'Toggle Markdown',
+                      icon: FileCode2,
+                      needsUpload: false,
+                      active: markdownMode,
+                      onClick: () => {
+                        setMarkdownMode((v) => {
+                          const next = !v;
+                          if (!next) setMarkdownPreview(false);
+                          return next;
+                        });
+                        setTimeout(() => textareaRef.current?.focus(), 20);
+                      },
                     },
                     {
                       key: 'poll',

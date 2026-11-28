@@ -140,7 +140,7 @@ export async function auditR2AndImages(): Promise<R2ImageAuditSummary> {
       .select({
         id: posts.id,
         coverImage: posts.coverImage,
-        contentHtml: posts.contentHtml,
+        content: posts.content,
         category: posts.category,
       })
       .from(posts),
@@ -183,7 +183,7 @@ export async function auditR2AndImages(): Promise<R2ImageAuditSummary> {
       postsWithR2Covers++;
     }
 
-    const htmlMatches = (post.contentHtml || '').matchAll(
+    const htmlMatches = (post.content || '').matchAll(
       /<img\b[^>]*\bsrc=(["'])([^"']+)\1/gi
     );
     for (const m of htmlMatches) {
@@ -397,7 +397,7 @@ export async function migrateAllImagesToR2(options?: {
     .select({
       id: posts.id,
       coverImage: posts.coverImage,
-      contentHtml: posts.contentHtml,
+      content: posts.content,
     })
     .from(posts);
 
@@ -406,7 +406,7 @@ export async function migrateAllImagesToR2(options?: {
   let inlineImagesMigrated = 0;
 
   for (const postRow of allPosts) {
-    const updates: { coverImage?: string; contentHtml?: string } = {};
+    const updates: { coverImage?: string; content?: string } = {};
     const currentCover = (postRow.coverImage || '').trim();
 
     if (currentCover) {
@@ -421,7 +421,7 @@ export async function migrateAllImagesToR2(options?: {
       }
     }
 
-    const html = postRow.contentHtml || '';
+    const html = postRow.content || '';
     if (html.includes('<img')) {
       const matches = [...html.matchAll(/(<img\b[^>]*\bsrc=)(["'])([^"']+)\2/gi)];
       if (matches.length > 0) {
@@ -437,12 +437,12 @@ export async function migrateAllImagesToR2(options?: {
           }
         }
         if (htmlChanged) {
-          updates.contentHtml = nextHtml;
+          updates.content = nextHtml;
         }
       }
     }
 
-    if (updates.coverImage !== undefined || updates.contentHtml !== undefined) {
+    if (updates.coverImage !== undefined || updates.content !== undefined) {
       await db
         .update(posts)
         .set({ ...updates, updatedAt: new Date() })

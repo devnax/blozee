@@ -12,7 +12,7 @@ import {
   type PostVisibility,
 } from '@/lib/constants';
 import { getR2ConfigStatus } from '@/lib/r2';
-import { highlightHtmlCodeBlocks } from '@/lib/markdown';
+import { highlightHtmlCodeBlocks, markdownToHtml } from '@/lib/markdown';
 import {
   getTodayDateKey,
   isValidUsername,
@@ -61,15 +61,27 @@ import {
   courseTopics,
   dailyPostStats,
   notifications,
+  postCharts,
   postComments,
+  postCompares,
   postLikes,
+  postMedias,
+  postMentions,
+  postMetas,
   postPollVotes,
+  postPolls,
+  postQas,
+  postQuizes,
   postReposts,
+  postTags,
+  postViews,
   posts,
   savedPosts,
   signupAlertLogs,
   userActivities,
   userFollows,
+  userMetas,
+  userSkills,
   users,
 } from './schema.ts';
 
@@ -677,6 +689,49 @@ export async function updateUserProfileRecord(
       })
       .where(eq(users.id, userId))
       .returning();
+
+    if (updated) {
+      if (updates.skills !== undefined) {
+        const normalizedSkills = normalizeSkills(updates.skills);
+        await db.delete(userSkills).where(eq(userSkills.userId, userId));
+        if (normalizedSkills.length > 0) {
+          await db
+            .insert(userSkills)
+            .values(normalizedSkills.map((skill) => ({ userId, skill })))
+            .onConflictDoNothing();
+        }
+      }
+
+      const metaEntries: Array<[string, string]> = [];
+      if (updates.websiteUrl !== undefined) {
+        metaEntries.push(['website_url', updates.websiteUrl.trim().slice(0, 240)]);
+      }
+      if (updates.twitterUrl !== undefined) {
+        metaEntries.push(['twitter_url', updates.twitterUrl.trim().slice(0, 240)]);
+      }
+      if (updates.githubUrl !== undefined) {
+        metaEntries.push(['github_url', updates.githubUrl.trim().slice(0, 240)]);
+      }
+      if (updates.linkedinUrl !== undefined) {
+        metaEntries.push(['linkedin_url', updates.linkedinUrl.trim().slice(0, 240)]);
+      }
+      if (updates.pushNotificationsEnabled !== undefined) {
+        metaEntries.push([
+          'push_notifications_enabled',
+          updates.pushNotificationsEnabled ? 'true' : 'false',
+        ]);
+      }
+      for (const [metaKey, metaValue] of metaEntries) {
+        await db
+          .insert(userMetas)
+          .values({ userId, metaKey, metaValue })
+          .onConflictDoUpdate({
+            target: [userMetas.userId, userMetas.metaKey],
+            set: { metaValue, updatedAt: new Date() },
+          });
+      }
+    }
+
     invalidatePublicPostCaches();
     return updated ?? null;
   } catch (error) {
@@ -704,7 +759,8 @@ const postCardSelection = {
   slug: posts.slug,
   title: posts.title,
   subtitle: posts.subtitle,
-  contentHtml: sql<string>`''`,
+  contentType: posts.contentType,
+  content: sql<string>`CASE WHEN ${posts.type} = 'feed' OR ${posts.templateType} IN ('post', 'text') THEN ${posts.content} ELSE '' END`,
   excerpt: posts.excerpt,
   coverImage: posts.coverImage,
   category: posts.category,
@@ -713,10 +769,8 @@ const postCardSelection = {
   visibility: posts.visibility,
   allowedUserIds: posts.allowedUserIds,
   scheduledAt: posts.scheduledAt,
-  mentions: posts.mentions,
   type: posts.type,
   templateType: posts.templateType,
-  templateData: posts.templateData,
   repostOfId: posts.repostOfId,
   readingTimeMinutes: posts.readingTimeMinutes,
   viewsCount: posts.viewsCount,
@@ -734,7 +788,8 @@ const sidebarPostSelection = {
   slug: posts.slug,
   title: posts.title,
   subtitle: sql<string>`''`,
-  contentHtml: sql<string>`''`,
+  contentType: posts.contentType,
+  content: sql<string>`''`,
   excerpt: sql<string>`''`,
   coverImage: sql<string>`''`,
   category: posts.category,
@@ -743,10 +798,8 @@ const sidebarPostSelection = {
   visibility: posts.visibility,
   allowedUserIds: sql<number[]>`'[]'::jsonb`,
   scheduledAt: posts.scheduledAt,
-  mentions: sql<string[]>`'[]'::jsonb`,
   type: posts.type,
   templateType: sql<PostTemplateType>`'text'`,
-  templateData: sql<PostTemplateData>`'{}'::jsonb`,
   repostOfId: sql<number | null>`NULL`,
   readingTimeMinutes: posts.readingTimeMinutes,
   viewsCount: posts.viewsCount,
@@ -808,10 +861,6 @@ function mapPostRow(
 ): BlogPost {
   const templateType = normalizeTemplateType(row.post.templateType);
   const postType = normalizePostType(row.post.type, templateType);
-  const templateData =
-    row.post.templateData && typeof row.post.templateData === 'object'
-      ? (row.post.templateData as PostTemplateData)
-      : {};
   return {
     id: row.post.id,
     slug: row.post.slug || String(row.post.id),
@@ -824,7 +873,10 @@ function mapPostRow(
     authorFollowedByMe: followedAuthorSet ? followedAuthorSet.has(row.post.authorId) : false,
     title: row.post.title,
     subtitle: row.post.subtitle,
-    contentHtml: row.post.contentHtml,
+    contentHtml:
+      row.post.contentType === 'markdown' && row.post.content
+        ? markdownToHtml(row.post.content)
+        : row.post.content || '',
     excerpt: row.post.excerpt,
     coverImage: row.post.coverImage,
     category: normalizeCategory(row.post.category),
@@ -833,10 +885,10 @@ function mapPostRow(
     visibility: normalizeVisibility(row.post.visibility),
     allowedUserIds: Array.isArray(row.post.allowedUserIds) ? row.post.allowedUserIds : [],
     scheduledAt: row.post.scheduledAt ? row.post.scheduledAt.toISOString() : null,
-    mentions: Array.isArray(row.post.mentions) ? row.post.mentions : [],
+    mentions: [],
     type: postType,
     templateType,
-    templateData,
+    templateData: {},
     pollResults: null,
     repostOfId: row.post.repostOfId ?? null,
     repostedPost: null,
@@ -955,11 +1007,351 @@ async function attachPollResults(
   });
 }
 
+type DbOrTx = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function syncNormalizedPostData(
+  tx: DbOrTx,
+  postId: number,
+  tags: string[],
+  td: PostTemplateData,
+  mentions: string[] = []
+) {
+  await Promise.all([
+    tx.delete(postTags).where(eq(postTags.postId, postId)),
+    tx.delete(postMentions).where(eq(postMentions.postId, postId)),
+    tx.delete(postMedias).where(eq(postMedias.postId, postId)),
+    tx.delete(postPolls).where(eq(postPolls.postId, postId)),
+    tx.delete(postCharts).where(eq(postCharts.postId, postId)),
+    tx.delete(postQuizes).where(eq(postQuizes.postId, postId)),
+    tx.delete(postQas).where(eq(postQas.postId, postId)),
+    tx.delete(postCompares).where(eq(postCompares.postId, postId)),
+    tx.delete(postMetas).where(eq(postMetas.postId, postId)),
+  ]);
+
+  const normalizedTags = Array.from(
+    new Set(tags.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean))
+  );
+  if (normalizedTags.length > 0) {
+    await tx
+      .insert(postTags)
+      .values(normalizedTags.map((tag) => ({ postId, tag })))
+      .onConflictDoNothing();
+  }
+
+  const normalizedMentions = Array.from(
+    new Set(mentions.map((m) => String(m || '').trim().replace(/^@+/, '').toLowerCase()).filter(Boolean))
+  ).slice(0, 20);
+  if (normalizedMentions.length > 0) {
+    await tx
+      .insert(postMentions)
+      .values(normalizedMentions.map((username) => ({ postId, username })))
+      .onConflictDoNothing();
+  }
+
+  const mediaRows: Array<{
+    postId: number;
+    mediaType: string;
+    url: string;
+    name: string;
+    caption: string;
+    layout: string;
+    mimeType: string;
+    sizeBytes: number | null;
+    position: number;
+  }> = [];
+  let pos = 0;
+  const layout = td.mediaLayout || 'grid';
+  for (const m of td.media || []) {
+    if (!m?.url) continue;
+    mediaRows.push({
+      postId,
+      mediaType: m.kind === 'video' ? 'video' : 'photo',
+      url: m.url,
+      name: m.name || '',
+      caption: m.caption || '',
+      layout,
+      mimeType: '',
+      sizeBytes: null,
+      position: pos++,
+    });
+  }
+  for (const a of td.audios || []) {
+    if (!a?.url) continue;
+    mediaRows.push({
+      postId,
+      mediaType: 'audio',
+      url: a.url,
+      name: a.name || '',
+      caption: '',
+      layout: 'grid',
+      mimeType: '',
+      sizeBytes: null,
+      position: pos++,
+    });
+  }
+  for (const d of td.documents || []) {
+    if (!d?.url) continue;
+    mediaRows.push({
+      postId,
+      mediaType: 'document',
+      url: d.url,
+      name: d.name || '',
+      caption: '',
+      layout: 'grid',
+      mimeType: d.mimeType || '',
+      sizeBytes: d.sizeBytes ?? null,
+      position: pos++,
+    });
+  }
+  if (mediaRows.length > 0) {
+    await tx.insert(postMedias).values(mediaRows);
+  }
+
+  if (Array.isArray(td.pollOptions) && td.pollOptions.length > 0) {
+    await tx.insert(postPolls).values({
+      postId,
+      question: '',
+      options: td.pollOptions,
+    });
+  }
+
+  if (td.chart && Array.isArray(td.chart.labels) && td.chart.labels.length > 0) {
+    await tx.insert(postCharts).values({
+      postId,
+      chartType: td.chart.chartType || 'bar',
+      title: td.chart.title || '',
+      labels: td.chart.labels,
+      values: td.chart.values || [],
+    });
+  }
+
+  if (td.quiz && Array.isArray(td.quiz.questions) && td.quiz.questions.length > 0) {
+    await tx.insert(postQuizes).values({
+      postId,
+      title: td.quiz.title || '',
+      mode: td.quiz.mode || 'single',
+      questions: td.quiz.questions,
+    });
+  }
+
+  if (Array.isArray(td.qaItems) && td.qaItems.length > 0) {
+    await tx.insert(postQas).values(
+      td.qaItems.map((q, idx) => ({
+        postId,
+        question: q.question,
+        answer: q.answer || '',
+        position: idx,
+      }))
+    );
+  }
+
+  if (Array.isArray(td.comparison) && td.comparison.length > 0) {
+    await tx.insert(postCompares).values(
+      td.comparison.map((c, idx) => ({
+        postId,
+        label: c.label || '',
+        imageUrl: c.imageUrl,
+        position: idx,
+      }))
+    );
+  }
+
+  const metaRows: Array<{ postId: number; metaKey: string; metaValue: string }> = [];
+  if (td.mediaLayout) {
+    metaRows.push({ postId, metaKey: 'media_layout', metaValue: td.mediaLayout });
+  }
+  if (Array.isArray(td.products) && td.products.length > 0) {
+    metaRows.push({ postId, metaKey: 'products_json', metaValue: JSON.stringify(td.products) });
+  }
+  if (td.job && typeof td.job === 'object') {
+    metaRows.push({ postId, metaKey: 'job_json', metaValue: JSON.stringify(td.job) });
+  }
+  if (metaRows.length > 0) {
+    await tx.insert(postMetas).values(metaRows);
+  }
+}
+
+async function attachNormalizedPostData(mappedPosts: BlogPost[]): Promise<BlogPost[]> {
+  if (mappedPosts.length === 0) return mappedPosts;
+  const postIds = mappedPosts.map((p) => p.id);
+
+  const [
+    tagRows,
+    mentionRows,
+    mediaRows,
+    pollRows,
+    chartRows,
+    quizRows,
+    qaRows,
+    compareRows,
+    metaRows,
+  ] = await Promise.all([
+    db.select().from(postTags).where(inArray(postTags.postId, postIds)),
+    db.select().from(postMentions).where(inArray(postMentions.postId, postIds)),
+      db
+        .select()
+        .from(postMedias)
+        .where(inArray(postMedias.postId, postIds))
+        .orderBy(asc(postMedias.position)),
+      db.select().from(postPolls).where(inArray(postPolls.postId, postIds)),
+      db.select().from(postCharts).where(inArray(postCharts.postId, postIds)),
+      db.select().from(postQuizes).where(inArray(postQuizes.postId, postIds)),
+      db
+        .select()
+        .from(postQas)
+        .where(inArray(postQas.postId, postIds))
+        .orderBy(asc(postQas.position)),
+      db
+        .select()
+        .from(postCompares)
+        .where(inArray(postCompares.postId, postIds))
+        .orderBy(asc(postCompares.position)),
+      db.select().from(postMetas).where(inArray(postMetas.postId, postIds)),
+    ]);
+
+  const tagsMap = new Map<number, string[]>();
+  for (const r of tagRows) {
+    const list = tagsMap.get(r.postId) || [];
+    list.push(r.tag);
+    tagsMap.set(r.postId, list);
+  }
+
+  const mentionsMap = new Map<number, string[]>();
+  for (const r of mentionRows) {
+    const list = mentionsMap.get(r.postId) || [];
+    list.push(r.username);
+    mentionsMap.set(r.postId, list);
+  }
+
+  const mediaMap = new Map<number, PostTemplateData['media']>();
+  const audioMap = new Map<number, PostTemplateData['audios']>();
+  const docMap = new Map<number, PostTemplateData['documents']>();
+  for (const m of mediaRows) {
+    if (m.mediaType === 'photo' || m.mediaType === 'video') {
+      const list = mediaMap.get(m.postId) || [];
+      list.push({
+        url: m.url,
+        kind: m.mediaType === 'video' ? 'video' : 'image',
+        ...(m.name ? { name: m.name } : {}),
+        ...(m.caption ? { caption: m.caption } : {}),
+      });
+      mediaMap.set(m.postId, list);
+    } else if (m.mediaType === 'audio') {
+      const list = audioMap.get(m.postId) || [];
+      list.push({ url: m.url, name: m.name || 'Audio' });
+      audioMap.set(m.postId, list);
+    } else if (m.mediaType === 'document') {
+      const list = docMap.get(m.postId) || [];
+      list.push({
+        url: m.url,
+        name: m.name || 'Document',
+        ...(m.mimeType ? { mimeType: m.mimeType } : {}),
+        ...(typeof m.sizeBytes === 'number' ? { sizeBytes: m.sizeBytes } : {}),
+      });
+      docMap.set(m.postId, list);
+    }
+  }
+
+  const pollMap = new Map(pollRows.map((r) => [r.postId, r]));
+  const chartMap = new Map(chartRows.map((r) => [r.postId, r]));
+  const quizMap = new Map(quizRows.map((r) => [r.postId, r]));
+  const qaMap = new Map<number, NonNullable<PostTemplateData['qaItems']>>();
+  for (const q of qaRows) {
+    const list = qaMap.get(q.postId) || [];
+    list.push({ question: q.question, answer: q.answer });
+    qaMap.set(q.postId, list);
+  }
+  const compareMap = new Map<number, NonNullable<PostTemplateData['comparison']>>();
+  for (const c of compareRows) {
+    const list = compareMap.get(c.postId) || [];
+    list.push({ label: c.label, imageUrl: c.imageUrl });
+    compareMap.set(c.postId, list);
+  }
+  const metaMap = new Map<number, Map<string, string>>();
+  for (const m of metaRows) {
+    const map = metaMap.get(m.postId) || new Map<string, string>();
+    map.set(m.metaKey, m.metaValue);
+    metaMap.set(m.postId, map);
+  }
+
+  return mappedPosts.map((p) => {
+    const normTags = tagsMap.get(p.id);
+    const metas = metaMap.get(p.id);
+    const td: PostTemplateData = { ...(p.templateData || {}) };
+
+    const mList = mediaMap.get(p.id);
+    if (mList && mList.length > 0) td.media = mList;
+    const aList = audioMap.get(p.id);
+    if (aList && aList.length > 0) td.audios = aList;
+    const dList = docMap.get(p.id);
+    if (dList && dList.length > 0) td.documents = dList;
+
+    const layoutMeta = metas?.get('media_layout');
+    if (layoutMeta) td.mediaLayout = layoutMeta as PostTemplateData['mediaLayout'];
+
+    const poll = pollMap.get(p.id);
+    if (poll && poll.options.length > 0) td.pollOptions = poll.options;
+
+    const chart = chartMap.get(p.id);
+    if (chart) {
+      td.chart = {
+        chartType: (chart.chartType as 'bar' | 'pie' | 'line') || 'bar',
+        title: chart.title,
+        labels: chart.labels,
+        values: chart.values,
+      };
+    }
+
+    const quiz = quizMap.get(p.id);
+    if (quiz) {
+      td.quiz = {
+        title: quiz.title,
+        mode: (quiz.mode as 'single' | 'multiple') || 'single',
+        questions: quiz.questions,
+      };
+    }
+
+    const qas = qaMap.get(p.id);
+    if (qas && qas.length > 0) td.qaItems = qas;
+
+    const compares = compareMap.get(p.id);
+    if (compares && compares.length > 0) td.comparison = compares;
+
+    const productsRaw = metas?.get('products_json');
+    if (productsRaw) {
+      try {
+        td.products = JSON.parse(productsRaw);
+      } catch {
+        // ignore malformed json
+      }
+    }
+
+    const jobRaw = metas?.get('job_json');
+    if (jobRaw) {
+      try {
+        td.job = JSON.parse(jobRaw);
+      } catch {
+        // ignore malformed json
+      }
+    }
+
+    const normMentions = mentionsMap.get(p.id);
+    return {
+      ...p,
+      tags: normTags && normTags.length > 0 ? normTags : p.tags,
+      mentions: normMentions && normMentions.length > 0 ? normMentions : p.mentions,
+      templateData: td,
+    };
+  });
+}
+
 async function attachRepostedAndPollData(
   mappedPosts: BlogPost[],
   viewerId?: number | null
 ): Promise<BlogPost[]> {
   if (mappedPosts.length === 0) return mappedPosts;
+
+  const withNormalized = await attachNormalizedPostData(mappedPosts);
 
   const repostIds = Array.from(
     new Set(
@@ -983,10 +1375,6 @@ async function attachRepostedAndPollData(
     const origMap = new Map<number, EmbeddedOriginalPost>();
     for (const row of origRows) {
       const tType = normalizeTemplateType(row.post.templateType);
-      const tData =
-        row.post.templateData && typeof row.post.templateData === 'object'
-          ? (row.post.templateData as PostTemplateData)
-          : {};
       origMap.set(row.post.id, {
         id: row.post.id,
         slug: row.post.slug || String(row.post.id),
@@ -1003,14 +1391,16 @@ async function attachRepostedAndPollData(
         readingTimeMinutes: row.post.readingTimeMinutes,
         type: normalizePostType(row.post.type, tType),
         templateType: tType,
-        templateData: tData,
+        templateData: {},
         publishedAt: row.post.publishedAt.toISOString(),
       });
     }
 
-    nextPosts = mappedPosts.map((p) =>
+    nextPosts = withNormalized.map((p) =>
       p.repostOfId ? { ...p, repostedPost: origMap.get(p.repostOfId) ?? null } : p
     );
+  } else {
+    nextPosts = withNormalized;
   }
 
   return attachPollResults(nextPosts, viewerId);
@@ -2357,7 +2747,7 @@ export async function togglePostRepost(
           .update(posts)
           .set({
             subtitle: cleanComment,
-            contentHtml: commentHtml,
+            content: commentHtml,
             excerpt: cleanComment || rootPost.excerpt,
             updatedAt: new Date(),
           })
@@ -2392,7 +2782,8 @@ export async function togglePostRepost(
           slug: shareSlug,
           title: rootPost.title,
           subtitle: cleanComment,
-          contentHtml: commentHtml,
+          contentType: 'text',
+          content: commentHtml,
           excerpt: cleanComment || rootPost.excerpt,
           coverImage: '',
           category: rootPost.category,
@@ -2400,7 +2791,6 @@ export async function togglePostRepost(
           status: 'published',
           type: 'feed',
           templateType: 'text',
-          templateData: {},
           repostOfId: rootPostId,
           readingTimeMinutes: 1,
           publishedAt: new Date(),
@@ -2463,15 +2853,20 @@ export async function voteOnPostPoll(
       id: posts.id,
       status: posts.status,
       templateType: posts.templateType,
-      templateData: posts.templateData,
     })
     .from(posts)
     .where(and(eq(posts.id, postId), eq(posts.status, 'published')))
     .limit(1);
 
-  const opts = Array.isArray(post?.templateData?.pollOptions)
-    ? post.templateData.pollOptions
+  const [poll] = post
+    ? await db
+        .select({ options: postPolls.options })
+        .from(postPolls)
+        .where(eq(postPolls.postId, post.id))
+        .limit(1)
     : [];
+
+  const opts = Array.isArray(poll?.options) ? poll.options : [];
   if (!post || opts.length < 2) {
     throw new Error('POLL_NOT_FOUND');
   }
@@ -2629,6 +3024,8 @@ export async function createBlogPost(input: {
   authorId: number;
   title: string;
   subtitle: string;
+  contentType?: 'text' | 'markdown';
+  content?: string;
   contentHtml: string;
   excerpt: string;
   coverImage: string;
@@ -2676,7 +3073,8 @@ export async function createBlogPost(input: {
           slug,
           title: input.title,
           subtitle: input.subtitle,
-          contentHtml: input.contentHtml,
+          contentType: input.contentType === 'markdown' ? 'markdown' : 'text',
+          content: input.content ?? input.contentHtml,
           excerpt: input.excerpt,
           coverImage: input.coverImage,
           category: input.category,
@@ -2685,14 +3083,14 @@ export async function createBlogPost(input: {
           visibility,
           allowedUserIds,
           scheduledAt,
-          mentions,
           type: postType,
           templateType,
-          templateData,
           readingTimeMinutes: input.readingTimeMinutes,
           publishedAt: scheduledAt ?? new Date(),
         })
         .returning();
+
+      await syncNormalizedPostData(tx, inserted.id, input.tags, templateData, mentions);
 
       if (
         templateType === 'course' &&
@@ -2754,6 +3152,8 @@ export async function updateBlogPost(
   input: {
     title: string;
     subtitle: string;
+    contentType?: 'text' | 'markdown';
+    content?: string;
     contentHtml: string;
     excerpt: string;
     coverImage: string;
@@ -2804,7 +3204,7 @@ export async function updateBlogPost(
     const templateData =
       input.templateData !== undefined
         ? sanitizeTemplateData(templateType, input.templateData)
-        : existing.templateData;
+        : {};
     const visibility =
       input.visibility !== undefined
         ? normalizeVisibility(input.visibility)
@@ -2826,7 +3226,7 @@ export async function updateBlogPost(
                 .filter(Boolean)
             )
           ).slice(0, 20)
-        : existing.mentions;
+        : undefined;
 
     const updated = await db.transaction(async (tx) => {
       const [row] = await tx
@@ -2835,7 +3235,10 @@ export async function updateBlogPost(
           slug: nextSlug,
           title: input.title,
           subtitle: input.subtitle,
-          contentHtml: input.contentHtml,
+          ...(input.contentType !== undefined ? { contentType: input.contentType } : {}),
+          ...(input.content !== undefined
+            ? { content: input.content }
+            : { content: input.contentHtml }),
           excerpt: input.excerpt,
           coverImage: input.coverImage,
           category: input.category,
@@ -2844,10 +3247,8 @@ export async function updateBlogPost(
           visibility,
           allowedUserIds,
           scheduledAt,
-          mentions,
           type: postType,
           templateType,
-          templateData,
           readingTimeMinutes: input.readingTimeMinutes,
           publishedAt:
             existing.status === 'draft' && input.status === 'published'
@@ -2857,6 +3258,19 @@ export async function updateBlogPost(
         })
         .where(whereOwner)
         .returning();
+
+      if (row) {
+        const nextMentions =
+          mentions !== undefined
+            ? mentions
+            : (
+                await tx
+                  .select({ username: postMentions.username })
+                  .from(postMentions)
+                  .where(eq(postMentions.postId, row.id))
+              ).map((m) => m.username);
+        await syncNormalizedPostData(tx, row.id, input.tags, templateData, nextMentions);
+      }
 
       if (row && templateType === 'course' && Array.isArray(input.courseLessons)) {
         await tx.delete(courseLessons).where(eq(courseLessons.postId, postId));
@@ -2962,7 +3376,11 @@ export async function deleteBlogPost(
   }
 }
 
-export async function recordPostView(postId: number): Promise<void> {
+export async function recordPostView(
+  postId: number,
+  userId?: number | null,
+  viewerHash = ''
+): Promise<void> {
   try {
     const dateKey = getTodayDateKey();
     await db.transaction(async (tx) => {
@@ -2972,6 +3390,12 @@ export async function recordPostView(postId: number): Promise<void> {
         .where(eq(posts.id, postId))
         .limit(1);
       if (!post || post.status !== 'published') return;
+
+      await tx.insert(postViews).values({
+        postId,
+        userId: userId ?? null,
+        viewerHash: viewerHash.slice(0, 128),
+      });
 
       await tx
         .update(posts)
@@ -3682,7 +4106,8 @@ export async function seedStarterPostsForAuthor(authorId: number): Promise<numbe
             slug,
             title: item.title,
             subtitle: item.subtitle,
-            contentHtml: item.contentHtml,
+            contentType: 'text',
+            content: item.contentHtml,
             excerpt: item.subtitle,
             coverImage: resolveAssetToR2Url(item.coverImage, r2BaseUrl),
             category: item.category,

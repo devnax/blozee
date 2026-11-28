@@ -1,6 +1,7 @@
 import { relations } from 'drizzle-orm';
 import {
   boolean,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -48,6 +49,36 @@ export const authTokens = pgTable('auth_tokens', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const userSkills = pgTable(
+  'user_skills',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    skill: text('skill').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('user_skills_user_skill_idx').on(table.userId, table.skill),
+    index('user_skills_skill_idx').on(table.skill),
+  ]
+);
+
+export const userMetas = pgTable(
+  'user_metas',
+  {
+    id: serial('id').primaryKey(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    metaKey: text('meta_key').notNull(),
+    metaValue: text('meta_value').notNull().default(''),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('user_metas_user_key_idx').on(table.userId, table.metaKey)]
+);
+
 export const posts = pgTable('posts', {
   id: serial('id').primaryKey(),
   authorId: integer('author_id')
@@ -56,7 +87,8 @@ export const posts = pgTable('posts', {
   slug: text('slug').notNull().default(''),
   title: text('title').notNull(),
   subtitle: text('subtitle').notNull().default(''),
-  contentHtml: text('content_html').notNull(),
+  contentType: text('content_type').notNull().default('text'), // 'text' | 'markdown'
+  content: text('content').notNull().default(''),
   excerpt: text('excerpt').notNull().default(''),
   coverImage: text('cover_image').notNull().default(''),
   category: text('category').notNull(),
@@ -65,10 +97,8 @@ export const posts = pgTable('posts', {
   visibility: text('visibility').$type<PostVisibility>().notNull().default('public'),
   allowedUserIds: jsonb('allowed_user_ids').$type<number[]>().notNull().default([]),
   scheduledAt: timestamp('scheduled_at'),
-  mentions: jsonb('mentions').$type<string[]>().notNull().default([]),
   type: text('type').$type<PostType>().notNull().default('feed'),
   templateType: text('template_type').$type<PostTemplateType>().notNull().default('text'),
-  templateData: jsonb('template_data').$type<PostTemplateData>().notNull().default({}),
   repostOfId: integer('repost_of_id'),
   readingTimeMinutes: integer('reading_time_minutes').notNull().default(1),
   viewsCount: integer('views_count').notNull().default(0),
@@ -279,6 +309,9 @@ export const courseTopics = pgTable('course_topics', {
   lessonId: integer('lesson_id')
     .references(() => courseLessons.id, { onDelete: 'cascade' })
     .notNull(),
+  topicPostId: integer('topic_post_id').references(() => posts.id, {
+    onDelete: 'cascade',
+  }),
   title: text('title').notNull(),
   contentHtml: text('content_html').notNull().default(''),
   templateType: text('template_type').$type<PostTemplateType>().notNull().default('post'),
@@ -286,6 +319,166 @@ export const courseTopics = pgTable('course_topics', {
   position: integer('position').notNull().default(0),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
+
+export const postMedias = pgTable(
+  'post_medias',
+  {
+    id: serial('id').primaryKey(),
+    postId: integer('post_id')
+      .references(() => posts.id, { onDelete: 'cascade' })
+      .notNull(),
+    mediaType: text('media_type').notNull(), // 'photo' | 'video' | 'audio' | 'document'
+    url: text('url').notNull(),
+    name: text('name').notNull().default(''),
+    caption: text('caption').notNull().default(''),
+    layout: text('layout').notNull().default('grid'),
+    mimeType: text('mime_type').notNull().default(''),
+    sizeBytes: integer('size_bytes'),
+    position: integer('position').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('post_medias_post_idx').on(table.postId)]
+);
+
+export const postTags = pgTable(
+  'post_tags',
+  {
+    id: serial('id').primaryKey(),
+    postId: integer('post_id')
+      .references(() => posts.id, { onDelete: 'cascade' })
+      .notNull(),
+    tag: text('tag').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('post_tags_post_tag_idx').on(table.postId, table.tag),
+    index('post_tags_tag_idx').on(table.tag),
+  ]
+);
+
+export const postMentions = pgTable(
+  'post_mentions',
+  {
+    id: serial('id').primaryKey(),
+    postId: integer('post_id')
+      .references(() => posts.id, { onDelete: 'cascade' })
+      .notNull(),
+    username: text('username').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('post_mentions_post_user_idx').on(table.postId, table.username),
+    index('post_mentions_username_idx').on(table.username),
+  ]
+);
+
+export const postMetas = pgTable(
+  'post_metas',
+  {
+    id: serial('id').primaryKey(),
+    postId: integer('post_id')
+      .references(() => posts.id, { onDelete: 'cascade' })
+      .notNull(),
+    metaKey: text('meta_key').notNull(),
+    metaValue: text('meta_value').notNull().default(''),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('post_metas_post_key_idx').on(table.postId, table.metaKey)]
+);
+
+export const postPolls = pgTable(
+  'post_polls',
+  {
+    id: serial('id').primaryKey(),
+    postId: integer('post_id')
+      .references(() => posts.id, { onDelete: 'cascade' })
+      .notNull(),
+    question: text('question').notNull().default(''),
+    options: jsonb('options').$type<string[]>().notNull().default([]),
+    allowMultiple: boolean('allow_multiple').notNull().default(false),
+    endsAt: timestamp('ends_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('post_polls_post_idx').on(table.postId)]
+);
+
+export const postCharts = pgTable(
+  'post_charts',
+  {
+    id: serial('id').primaryKey(),
+    postId: integer('post_id')
+      .references(() => posts.id, { onDelete: 'cascade' })
+      .notNull(),
+    chartType: text('chart_type').notNull().default('bar'),
+    title: text('title').notNull().default(''),
+    labels: jsonb('labels').$type<string[]>().notNull().default([]),
+    values: jsonb('values').$type<number[]>().notNull().default([]),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('post_charts_post_idx').on(table.postId)]
+);
+
+export const postQuizes = pgTable(
+  'post_quizes',
+  {
+    id: serial('id').primaryKey(),
+    postId: integer('post_id')
+      .references(() => posts.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: text('title').notNull().default(''),
+    mode: text('mode').notNull().default('single'), // 'single' | 'multiple'
+    questions: jsonb('questions')
+      .$type<Array<{ question: string; options: string[]; correctIndices: number[] }>>()
+      .notNull()
+      .default([]),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('post_quizes_post_idx').on(table.postId)]
+);
+
+export const postQas = pgTable(
+  'post_qas',
+  {
+    id: serial('id').primaryKey(),
+    postId: integer('post_id')
+      .references(() => posts.id, { onDelete: 'cascade' })
+      .notNull(),
+    question: text('question').notNull(),
+    answer: text('answer').notNull(),
+    position: integer('position').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('post_qas_post_idx').on(table.postId)]
+);
+
+export const postCompares = pgTable(
+  'post_compares',
+  {
+    id: serial('id').primaryKey(),
+    postId: integer('post_id')
+      .references(() => posts.id, { onDelete: 'cascade' })
+      .notNull(),
+    label: text('label').notNull().default(''),
+    imageUrl: text('image_url').notNull(),
+    position: integer('position').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('post_compares_post_idx').on(table.postId)]
+);
+
+export const postViews = pgTable(
+  'post_views',
+  {
+    id: serial('id').primaryKey(),
+    postId: integer('post_id')
+      .references(() => posts.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    viewerHash: text('viewer_hash').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [index('post_views_post_idx').on(table.postId)]
+);
 
 export const usersRelations = relations(users, ({ many }) => ({
   posts: many(posts),

@@ -251,6 +251,8 @@ export async function POST(request: NextRequest) {
       action?: string;
       title?: string;
       subtitle?: string;
+      contentType?: string;
+      content?: string;
       contentHtml?: string;
       coverImage?: string;
       category?: string;
@@ -333,10 +335,15 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const contentType = body.contentType === 'markdown' ? 'markdown' : 'text';
+    const rawContent = typeof body.content === 'string' ? body.content : '';
+
     const created = await createBlogPost({
       authorId: authUser.id,
       title: derived.title,
       subtitle,
+      contentType,
+      content: rawContent || derived.contentHtml,
       contentHtml: derived.contentHtml,
       excerpt: buildExcerpt(subtitle, derived.contentHtml),
       coverImage,
