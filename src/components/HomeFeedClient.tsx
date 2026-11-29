@@ -386,7 +386,7 @@ export default function HomeFeedClient({
         { label: 'Analytics', href: '/analytics', icon: BarChart3 },
         { label: 'Notifications', href: '/notifications', icon: Bell },
         { label: 'Settings', href: '/settings', icon: Settings },
-        { label: 'Write Article', href: '/write', icon: PenLine },
+        { label: 'Write Article', href: '/profile?compose=1', icon: PenLine },
       ]
     : [
         { label: 'Sign In', href: '/auth?mode=login', icon: LogIn },

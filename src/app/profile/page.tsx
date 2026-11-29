@@ -81,7 +81,16 @@ function ProfileContent() {
   const [loadedTabs, setLoadedTabs] = useState<Record<string, boolean>>({});
   const [postToDelete, setPostToDelete] = useState<BlogPost | null>(null);
   const [editingPost, setEditingPost] = useState<BlogPost | null>(null);
+  const [composerExpandTrigger, setComposerExpandTrigger] = useState(
+    searchParams.get('compose') === '1' ? 1 : 0
+  );
   const composerRef = useRef<HTMLDivElement>(null);
+
+  const handleOpenComposer = () => {
+    setEditingPost(null);
+    setComposerExpandTrigger((n) => n + 1);
+    composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
 
   const handleStartEdit = (post: BlogPost) => {
     setEditingPost(post);
@@ -500,13 +509,14 @@ function ProfileContent() {
                   <Pencil className="w-3.5 h-3.5" />
                   Edit Profile
                 </Link>
-                <Link
-                  href="/write"
+                <button
+                  type="button"
+                  onClick={handleOpenComposer}
                   className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 transition-colors"
                 >
                   <PenLine className="w-3.5 h-3.5" />
                   Write Post
-                </Link>
+                </button>
               </div>
             </div>
           </div>
@@ -555,6 +565,7 @@ function ProfileContent() {
           <div ref={composerRef}>
             <InlinePostComposer
               mode="feed"
+              expandTrigger={composerExpandTrigger}
               editPost={editingPost}
               onCreated={(createdPost) => {
                 setMyPosts((prev) => [createdPost, ...prev]);
@@ -595,13 +606,14 @@ function ProfileContent() {
                   <p className="text-sm text-stone-500 dark:text-stone-400 mb-5">
                     Share your first post on blozee using the composer above.
                   </p>
-                  <Link
-                    href="/write"
+                  <button
+                    type="button"
+                    onClick={handleOpenComposer}
                     className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 transition-colors"
                   >
                     <PenLine className="w-4 h-4" />
-                    Write Article
-                  </Link>
+                    Write Post
+                  </button>
                 </div>
               ) : (
                 publishedPosts.map((post) => (
@@ -736,12 +748,13 @@ function ProfileContent() {
                       <p className="text-sm text-stone-500 dark:text-stone-400 mb-5">
                         Save an unfinished essay as a draft anytime to continue later.
                       </p>
-                      <Link
-                        href="/write"
+                      <button
+                        type="button"
+                        onClick={handleOpenComposer}
                         className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-lg border border-stone-200 dark:border-stone-700 text-stone-800 dark:text-stone-100 hover:bg-stone-50 dark:hover:bg-stone-800"
                       >
                         Start a Draft
-                      </Link>
+                      </button>
                     </div>
                   ) : (
                     <div className="space-y-3">
@@ -1250,13 +1263,14 @@ function ProfileContent() {
             <p className="px-3.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
               Account &amp; Tools
             </p>
-            <Link
-              href="/write"
-              className="flex items-center gap-3 px-3.5 py-2 rounded-xl text-sm font-medium text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors"
+            <button
+              type="button"
+              onClick={handleOpenComposer}
+              className="w-full flex items-center gap-3 px-3.5 py-2 rounded-xl text-sm font-medium text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors text-left"
             >
               <PenLine className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55] shrink-0" />
-              <span>Write Full Article</span>
-            </Link>
+              <span>Write Post</span>
+            </button>
             <Link
               href="/connections?tab=followers"
               className="flex items-center gap-3 px-3.5 py-2 rounded-xl text-sm font-medium text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors"

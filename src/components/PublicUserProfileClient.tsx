@@ -490,7 +490,7 @@ export default function PublicUserProfileClient({
               {isOwnProfile && (
                 <div className="mt-4 pt-4 border-t border-stone-200/80 dark:border-stone-800">
                   <Link
-                    href="/write"
+                    href="/profile?compose=1"
                     className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 transition-colors"
                   >
                     <PenLine className="w-3.5 h-3.5" />
@@ -834,7 +834,7 @@ export default function PublicUserProfileClient({
             {isOwnProfile ? (
               <>
                 <Link
-                  href="/write"
+                  href="/profile?compose=1"
                   className="flex items-center gap-3 px-3.5 py-2 rounded-xl text-sm font-medium text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors"
                 >
                   <PenLine className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55] shrink-0" />

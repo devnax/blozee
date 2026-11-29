@@ -49,7 +49,7 @@ export default function Footer() {
             Latest
           </Link>
           <Link
-            href="/write"
+            href="/profile?compose=1"
             className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
           >
             Submit

@@ -168,7 +168,7 @@ export default function AnalyticsPage() {
           </div>
 
           <Link
-            href="/write"
+            href="/profile?compose=1"
             className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 whitespace-nowrap transition-colors"
           >
             <PenLine className="w-4 h-4" />
@@ -202,7 +202,7 @@ export default function AnalyticsPage() {
             and comments will appear here.
           </p>
           <Link
-            href="/write"
+            href="/profile?compose=1"
             className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 transition-colors"
           >
             Write Your First Essay

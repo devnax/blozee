@@ -120,6 +120,7 @@ interface InlinePostComposerProps {
   mode?: 'feed' | 'embedded' | 'topic';
   hideCourseTemplate?: boolean;
   defaultExpanded?: boolean;
+  expandTrigger?: number;
   editPost?: BlogPost | null;
   onCreated?: (post: BlogPost) => void;
   onUpdated?: (post: BlogPost) => void;
@@ -262,6 +263,7 @@ export default function InlinePostComposer({
   mode = 'feed',
   hideCourseTemplate = false,
   defaultExpanded = false,
+  expandTrigger = 0,
   editPost = null,
   onCreated,
   onUpdated,
@@ -596,11 +598,16 @@ export default function InlinePostComposer({
   ) => {
     if (mode === 'feed') {
       if (next === 'article') {
-        router.push('/write');
+        if (!ensureAuthForExpand()) return;
+        setTemplate('post');
+        setMarkdownMode(true);
+        setMarkdownPreview(false);
+        setExpanded(true);
+        setTimeout(() => textareaRef.current?.focus(), 40);
         return;
       }
       if (next === 'course') {
-        router.push('/course/new');
+        router.push('/course/publish');
         return;
       }
       if (!ensureAuthForExpand()) return;
@@ -832,6 +839,15 @@ export default function InlinePostComposer({
   };
 
   const prevEditPostIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (expandTrigger > 0) {
+      if (!ensureAuthForExpand()) return;
+      setExpanded(true);
+      setTimeout(() => textareaRef.current?.focus(), 40);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expandTrigger]);
+
   useEffect(() => {
     if (!editPost) {
       if (prevEditPostIdRef.current !== null) {

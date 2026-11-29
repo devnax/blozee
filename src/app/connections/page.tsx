@@ -741,7 +741,7 @@ function ConnectionsContent() {
             {isOwnNetwork && (
               <>
                 <Link
-                  href="/write"
+                  href="/profile?compose=1"
                   className="flex items-center gap-3 px-3.5 py-2 rounded-xl text-sm font-medium text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors"
                 >
                   <PenLine className="w-4 h-4 shrink-0" />

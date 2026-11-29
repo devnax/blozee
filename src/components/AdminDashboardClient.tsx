@@ -1431,7 +1431,7 @@ export default function AdminDashboardClient({
             </button>
 
             <Link
-              href="/write"
+              href="/profile?compose=1"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-amber-500 dark:hover:bg-amber-400 text-white dark:text-slate-950 transition-colors"
             >
               <PenLine className="w-3.5 h-3.5" />
