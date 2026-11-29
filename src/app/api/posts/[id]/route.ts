@@ -181,7 +181,7 @@ export async function PATCH(
           : {}),
         ...(typeof body.content === 'string' ? { content: body.content } : {}),
         contentHtml,
-        excerpt: buildExcerpt(subtitle, contentHtml),
+        excerpt: isNormalFeedTemplate ? '' : buildExcerpt(subtitle, contentHtml),
         coverImage,
         category,
         tags,

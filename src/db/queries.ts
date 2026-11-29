@@ -165,14 +165,14 @@ async function ensureUserExtendedColumns() {
           ADD COLUMN IF NOT EXISTS visibility text NOT NULL DEFAULT 'public',
           ADD COLUMN IF NOT EXISTS allowed_user_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
           ADD COLUMN IF NOT EXISTS scheduled_at timestamp,
-          ADD COLUMN IF NOT EXISTS mentions jsonb NOT NULL DEFAULT '[]'::jsonb,
           ADD COLUMN IF NOT EXISTS reposts_count integer NOT NULL DEFAULT 0,
           ADD COLUMN IF NOT EXISTS type text NOT NULL DEFAULT 'feed',
           ADD COLUMN IF NOT EXISTS template_type text NOT NULL DEFAULT 'text',
           ADD COLUMN IF NOT EXISTS repost_of_id integer REFERENCES posts(id) ON DELETE CASCADE;
         ALTER TABLE posts
           DROP COLUMN IF EXISTS template_data,
-          DROP COLUMN IF EXISTS tags;
+          DROP COLUMN IF EXISTS tags,
+          DROP COLUMN IF EXISTS mentions;
         CREATE INDEX IF NOT EXISTS posts_status_published_at_idx ON posts (status, published_at DESC);
         CREATE INDEX IF NOT EXISTS posts_repost_of_id_idx ON posts (repost_of_id) WHERE repost_of_id IS NOT NULL;
         CREATE TABLE IF NOT EXISTS saved_posts (
@@ -1330,7 +1330,7 @@ async function attachNormalizedPostData(mappedPosts: BlogPost[]): Promise<BlogPo
     return {
       ...p,
       tags: agg.tags ?? [],
-      mentions: agg.mentions && agg.mentions.length > 0 ? agg.mentions : p.mentions,
+      mentions: agg.mentions ?? [],
       templateData: td,
     };
   });

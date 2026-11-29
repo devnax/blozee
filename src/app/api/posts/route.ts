@@ -352,7 +352,7 @@ export async function POST(request: NextRequest) {
       contentType,
       content: rawContent || derived.contentHtml,
       contentHtml: derived.contentHtml,
-      excerpt: buildExcerpt(subtitle, derived.contentHtml),
+      excerpt: isInlineTemplate ? '' : buildExcerpt(subtitle, derived.contentHtml),
       coverImage,
       category,
       tags: mergedTags,
