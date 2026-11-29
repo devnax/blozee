@@ -956,7 +956,6 @@ export async function resetDemoAndSeedCuratedAuthors(): Promise<{
         excerpt: buildExcerpt(item.subtitle, item.contentHtml),
         coverImage: coverUrl,
         category: item.category,
-        tags: item.tags,
         status: 'published',
         readingTimeMinutes: estimateReadingTime(item.contentHtml),
         viewsCount: item.viewsCount,

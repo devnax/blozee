@@ -113,11 +113,21 @@ export async function PATCH(
       .split('\n')
       .map((l) => l.replace(/\s+/g, ' ').trim())
       .find((l) => l.length >= 2);
-    const title = (rawTitle || derivedLine || '').slice(0, VALIDATION_LIMITS.TITLE_MAX);
+    const templateType =
+      body.templateType !== undefined
+        ? normalizeTemplateType(body.templateType)
+        : undefined;
+    const isNormalFeedTemplate =
+      templateType === 'post' || templateType === 'text' || templateType === 'product';
+    const title = (
+      rawTitle || (isNormalFeedTemplate ? '' : derivedLine || '')
+    ).slice(0, VALIDATION_LIMITS.TITLE_MAX);
     const coverImage = normalizeImageReference(body.coverImage);
     const category = (BLOG_CATEGORIES as readonly string[]).includes(body.category || '')
       ? (body.category as BlogCategory)
-      : 'Essays';
+      : isNormalFeedTemplate
+        ? ''
+        : 'Essays';
     const tags = Array.isArray(body.tags)
       ? body.tags
           .map((t) => String(t).trim().replace(/^#+/, '').toLowerCase().slice(0, VALIDATION_LIMITS.TAG_MAX_LENGTH))
@@ -125,10 +135,6 @@ export async function PATCH(
           .slice(0, VALIDATION_LIMITS.TAG_MAX_COUNT)
       : [];
     const status = body.status === 'draft' ? 'draft' : 'published';
-    const templateType =
-      body.templateType !== undefined
-        ? normalizeTemplateType(body.templateType)
-        : undefined;
     const postType =
       body.type !== undefined
         ? normalizePostType(body.type, templateType)

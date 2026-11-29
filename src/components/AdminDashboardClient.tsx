@@ -44,6 +44,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
 import ConfirmDeleteModal from '@/components/ConfirmDeleteModal';
+import EditPostDialog from '@/components/EditPostDialog';
 import { GENERATED_ASSETS } from '@/lib/constants';
 import { formatRelativeTime } from '@/lib/sanitize';
 import type {
@@ -51,6 +52,7 @@ import type {
   AdminPostRow,
   AdminReportRow,
   AdminUserRow,
+  BlogPost,
 } from '@/lib/types';
 
 export type AdminMenu =
@@ -211,6 +213,18 @@ export default function AdminDashboardClient({
     null
   );
   const [hoveredChartIdx, setHoveredChartIdx] = useState<number | null>(null);
+  const [editingPost, setEditingPost] = useState<BlogPost | null>(null);
+
+  const handleOpenEditPost = async (postId: number) => {
+    try {
+      const res = await apiFetch(`/api/posts/${postId}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as { post?: BlogPost };
+      if (data.post) setEditingPost(data.post);
+    } catch {
+      // Ignore fetch errors
+    }
+  };
 
   // Filters & Selection
   const [globalSearch, setGlobalSearch] = useState('');
@@ -2000,13 +2014,14 @@ export default function AdminDashboardClient({
                                     >
                                       <ArrowUpRight className="w-3.5 h-3.5" />
                                     </Link>
-                                    <Link
-                                      href={`/edit/${post.id}`}
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleOpenEditPost(post.id)}
                                       title="Edit essay"
                                       className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                                     >
                                       <Edit3 className="w-3.5 h-3.5" />
-                                    </Link>
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -3491,6 +3506,14 @@ export default function AdminDashboardClient({
         loading={deleting}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => void handleConfirmDelete()}
+      />
+      <EditPostDialog
+        post={editingPost}
+        onClose={() => setEditingPost(null)}
+        onUpdated={() => {
+          setEditingPost(null);
+          router.refresh();
+        }}
       />
     </div>
   );

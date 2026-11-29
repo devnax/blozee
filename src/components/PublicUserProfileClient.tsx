@@ -32,6 +32,7 @@ import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
 import FeedPostCard from '@/components/FeedPostCard';
+import EditPostDialog from '@/components/EditPostDialog';
 import InlinePostComposer from '@/components/InlinePostComposer';
 import RepostModal from '@/components/RepostModal';
 import SafeImage from '@/components/SafeImage';
@@ -81,6 +82,7 @@ export default function PublicUserProfileClient({
   const [busyLikeId, setBusyLikeId] = useState<number | null>(null);
   const [busySaveId, setBusySaveId] = useState<number | null>(null);
   const [repostTarget, setRepostTarget] = useState<BlogPost | null>(null);
+  const [editingPost, setEditingPost] = useState<BlogPost | null>(null);
 
   const isOwnProfile = Boolean(user && user.id === profile.id);
 
@@ -596,7 +598,7 @@ export default function PublicUserProfileClient({
                       busyLike={busyLikeId === post.id}
                       busySave={busySaveId === post.id}
                       busyFollow={busyFollowMain}
-                      editHref={isOwnProfile ? `/edit/${post.id}` : undefined}
+                      onEdit={isOwnProfile ? (p) => setEditingPost(p) : undefined}
                       onSelectTag={(tag) => setActiveTag(tag)}
                       onToggleLike={(p) => void handleToggleLike(p)}
                       onToggleSave={(p) => void handleToggleSave(p)}
@@ -931,6 +933,16 @@ export default function PublicUserProfileClient({
               )
             );
           }
+        }}
+      />
+      <EditPostDialog
+        post={editingPost}
+        onClose={() => setEditingPost(null)}
+        onUpdated={(updated) => {
+          setPosts((prev) =>
+            prev.map((item) => (item.id === updated.id ? updated : item))
+          );
+          setEditingPost(null);
         }}
       />
     </div>

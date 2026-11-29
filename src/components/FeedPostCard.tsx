@@ -88,6 +88,7 @@ interface FeedPostCardProps {
   busySave?: boolean;
   busyFollow?: boolean;
   editHref?: string;
+  onEdit?: (post: BlogPost) => void;
   onDelete?: (post: BlogPost) => void;
   onSelectTag?: (tag: string) => void;
   onToggleLike: (post: BlogPost) => void;
@@ -97,6 +98,36 @@ interface FeedPostCardProps {
   onPollVoted?: (targetPostId: number, nextSummary: PollVoteSummary) => void;
 }
 
+function highlightHashtagsInHtml(html: string): string {
+  if (!html) return '';
+  return html
+    .split(/(<[^>]+>)/g)
+    .map((segment) => {
+      if (segment.startsWith('<')) return segment;
+      return segment.replace(
+        /(^|[\s(>])(#[a-zA-Z0-9_]{2,32})\b/g,
+        '$1<strong class="font-bold text-stone-950 dark:text-white">$2</strong>'
+      );
+    })
+    .join('');
+}
+
+function renderTextWithBoldHashtags(text: string) {
+  const parts = text.split(/(#[a-zA-Z0-9_]{2,32})/g);
+  return parts.map((part, idx) =>
+    /^#[a-zA-Z0-9_]{2,32}$/.test(part) ? (
+      <strong
+        key={idx}
+        className="font-bold text-stone-950 dark:text-white"
+      >
+        {part}
+      </strong>
+    ) : (
+      <span key={idx}>{part}</span>
+    )
+  );
+}
+
 export default function FeedPostCard({
   post,
   viewerId = null,
@@ -104,6 +135,7 @@ export default function FeedPostCard({
   busySave = false,
   busyFollow = false,
   editHref,
+  onEdit,
   onDelete,
   onSelectTag,
   onToggleLike,
@@ -253,15 +285,28 @@ export default function FeedPostCard({
             <span>{post.authorFollowedByMe ? 'Following' : 'Follow'}</span>
           </Button>
         ) : (
-          (editHref || onDelete) && (
+          (onEdit || editHref || onDelete) && (
             <div className="flex items-center gap-1.5 shrink-0">
-              {editHref && (
-                <Button asChild variant="outline" size="xs" className="h-8 px-2.5">
-                  <Link href={editHref}>
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>Edit</span>
-                  </Link>
+              {onEdit ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  className="h-8 px-2.5"
+                  onClick={() => onEdit(post)}
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>Edit</span>
                 </Button>
+              ) : (
+                editHref && (
+                  <Button asChild variant="outline" size="xs" className="h-8 px-2.5">
+                    <Link href={editHref}>
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </Link>
+                  </Button>
+                )
               )}
               {onDelete && (
                 <Button
@@ -412,8 +457,19 @@ export default function FeedPostCard({
             const normalBodyText = isTitledPost
               ? ''
               : (post.excerpt || post.subtitle || trimmedTitle).trim() || trimmedTitle;
+            const visibleBodySource = isTitledPost
+              ? `${trimmedTitle} ${summary}`
+              : hasRichHtml
+                ? post.contentHtml || ''
+                : normalBodyText;
+            const extraTags = (post.tags ?? []).filter(
+              (tag) =>
+                !new RegExp(`#${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(
+                  visibleBodySource
+                )
+            );
             const hasMetaChips =
-              (post.tags?.length ?? 0) > 0 || (post.mentions?.length ?? 0) > 0;
+              extraTags.length > 0 || (post.mentions?.length ?? 0) > 0;
 
             if (isTitledPost && !trimmedTitle && !summary && !hasMetaChips) {
               return null;
@@ -447,7 +503,9 @@ export default function FeedPostCard({
                   <div className="space-y-1.5">
                     <div
                       className="editorial-prose editorial-prose-compact max-h-72 overflow-hidden"
-                      dangerouslySetInnerHTML={{ __html: post.contentHtml || '' }}
+                      dangerouslySetInnerHTML={{
+                        __html: highlightHashtagsInHtml(post.contentHtml || ''),
+                      }}
                     />
                     <Link
                       href={postUrl}
@@ -460,7 +518,7 @@ export default function FeedPostCard({
                   normalBodyText && (
                     <Link href={postUrl} className="block group">
                       <p className="text-[15px] font-normal text-stone-800 dark:text-stone-200 leading-relaxed line-clamp-4 group-hover:text-stone-950 dark:group-hover:text-white transition-colors">
-                        {normalBodyText}
+                        {renderTextWithBoldHashtags(normalBodyText)}
                       </p>
                     </Link>
                   )
@@ -471,9 +529,9 @@ export default function FeedPostCard({
                       (isTitledPost ? trimmedTitle || summary : normalBodyText)
                         ? 'mt-2.5'
                         : ''
-                    } flex flex-wrap items-center gap-2.5 text-xs font-bold text-stone-700 dark:text-stone-200`}
+                    } flex flex-wrap items-center gap-2.5 text-xs font-bold text-stone-950 dark:text-white`}
                   >
-                    {post.tags.map((tag) =>
+                    {extraTags.map((tag) =>
                       onSelectTag ? (
                         <button
                           key={tag}

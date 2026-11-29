@@ -61,7 +61,10 @@ function deriveTitleAndHtmlForTemplate(
 ): { title: string; contentHtml: string; error?: string } {
   const cleanText = stripHtmlToText(rawHtml);
   const headingLine = deriveHeadingOrFirstLine(rawHtml);
-  let title = rawTitle.trim().slice(0, VALIDATION_LIMITS.TITLE_MAX) || headingLine;
+  const isNormalFeedTemplate = templateType === 'post' || templateType === 'text';
+  let title =
+    rawTitle.trim().slice(0, VALIDATION_LIMITS.TITLE_MAX) ||
+    (isNormalFeedTemplate || templateType === 'product' ? '' : headingLine);
   let contentHtml = rawHtml;
 
   if (templateType === 'product') {
@@ -140,7 +143,7 @@ function deriveTitleAndHtmlForTemplate(
     if ((!contentHtml || cleanText.length < 1) && !hasAttach) {
       return { title, contentHtml, error: 'Post content cannot be empty.' };
     }
-    if (!title && cleanText) {
+    if (templateType === 'article' && !title && cleanText) {
       title = cleanText.split(/[.!?\n]/)[0].trim().slice(0, VALIDATION_LIMITS.TITLE_MAX);
     }
     if (!cleanText && hasAttach) {
@@ -298,9 +301,13 @@ export async function POST(request: NextRequest) {
       coverImage = templateData.products[0].imageUrl;
     }
 
+    const isInlineTemplate =
+      templateType === 'post' || templateType === 'text' || templateType === 'product';
     const category = (BLOG_CATEGORIES as readonly string[]).includes(body.category || '')
       ? (body.category as BlogCategory)
-      : 'Essays';
+      : isInlineTemplate
+        ? ''
+        : 'Essays';
 
     const plainText = stripHtmlToText(derived.contentHtml);
     const extractedTags = extractHashtagsFromText(plainText);

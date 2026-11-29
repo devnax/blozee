@@ -91,8 +91,7 @@ export const posts = pgTable('posts', {
   content: text('content').notNull().default(''),
   excerpt: text('excerpt').notNull().default(''),
   coverImage: text('cover_image').notNull().default(''),
-  category: text('category').notNull(),
-  tags: jsonb('tags').$type<string[]>().notNull().default([]),
+  category: text('category').notNull().default(''),
   status: text('status').notNull().default('published'), // 'draft' | 'published'
   visibility: text('visibility').$type<PostVisibility>().notNull().default('public'),
   allowedUserIds: jsonb('allowed_user_ids').$type<number[]>().notNull().default([]),

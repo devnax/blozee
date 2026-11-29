@@ -4,7 +4,7 @@ import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { db } from '@/db/index.ts';
 import { invalidatePublicPostCaches } from '@/db/queries.ts';
-import { posts, users } from '@/db/schema.ts';
+import { posts, postTags, users } from '@/db/schema.ts';
 import {
   BLOG_CATEGORIES,
   LOCAL_ASSET_R2_KEYS,
@@ -705,15 +705,24 @@ export function classifyPostCategory(input: {
 }
 
 export async function reclassifyAllPostCategories(): Promise<CategoryMigrationReport> {
-  const allPosts = await db
-    .select({
-      id: posts.id,
-      title: posts.title,
-      subtitle: posts.subtitle,
-      tags: posts.tags,
-      category: posts.category,
-    })
-    .from(posts);
+  const [allPosts, allPostTags] = await Promise.all([
+    db
+      .select({
+        id: posts.id,
+        title: posts.title,
+        subtitle: posts.subtitle,
+        category: posts.category,
+      })
+      .from(posts),
+    db.select({ postId: postTags.postId, tag: postTags.tag }).from(postTags),
+  ]);
+
+  const tagsByPostId = new Map<number, string[]>();
+  for (const row of allPostTags) {
+    const list = tagsByPostId.get(row.postId) || [];
+    list.push(row.tag);
+    tagsByPostId.set(row.postId, list);
+  }
 
   const changes: CategoryMigrationReport['changes'] = [];
   const categoryBreakdown: Record<string, number> = {};
@@ -723,7 +732,7 @@ export async function reclassifyAllPostCategories(): Promise<CategoryMigrationRe
     const nextCategory = classifyPostCategory({
       title: post.title,
       subtitle: post.subtitle,
-      tags: Array.isArray(post.tags) ? post.tags : [],
+      tags: tagsByPostId.get(post.id) ?? [],
       currentCategory: post.category,
     });
 

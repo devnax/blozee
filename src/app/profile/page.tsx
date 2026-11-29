@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
 import ConfirmDeleteModal from '@/components/ConfirmDeleteModal';
 import FeedPostCard from '@/components/FeedPostCard';
@@ -80,6 +80,13 @@ function ProfileContent() {
   const [loadingData, setLoadingData] = useState(true);
   const [loadedTabs, setLoadedTabs] = useState<Record<string, boolean>>({});
   const [postToDelete, setPostToDelete] = useState<BlogPost | null>(null);
+  const [editingPost, setEditingPost] = useState<BlogPost | null>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
+
+  const handleStartEdit = (post: BlogPost) => {
+    setEditingPost(post);
+    composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
   const [deleting, setDeleting] = useState(false);
   const [busySaveId, setBusySaveId] = useState<number | null>(null);
   const [busyLikeId, setBusyLikeId] = useState<number | null>(null);
@@ -545,12 +552,28 @@ function ProfileContent() {
           </div>
 
           {/* Top Inline Toggle Share Post Box */}
-          <InlinePostComposer
-            mode="feed"
-            onCreated={(createdPost) => {
-              setMyPosts((prev) => [createdPost, ...prev]);
-            }}
-          />
+          <div ref={composerRef}>
+            <InlinePostComposer
+              mode="feed"
+              editPost={editingPost}
+              onCreated={(createdPost) => {
+                setMyPosts((prev) => [createdPost, ...prev]);
+              }}
+              onUpdated={(updatedPost) => {
+                setMyPosts((prev) =>
+                  prev.map((p) => (p.id === updatedPost.id ? updatedPost : p))
+                );
+                setSavedPosts((prev) =>
+                  prev.map((p) => (p.id === updatedPost.id ? updatedPost : p))
+                );
+                setLikedPosts((prev) =>
+                  prev.map((p) => (p.id === updatedPost.id ? updatedPost : p))
+                );
+                setEditingPost(null);
+              }}
+              onCancelEdit={() => setEditingPost(null)}
+            />
+          </div>
 
           {/* TAB 1: Published Posts (FeedPostCard list matching Home Feed) */}
           {activeTab === 'posts' && (
@@ -588,7 +611,7 @@ function ProfileContent() {
                     viewerId={user.id}
                     busyLike={busyLikeId === post.id}
                     busySave={busySaveId === post.id}
-                    editHref={`/edit/${post.id}`}
+                    onEdit={(p) => handleStartEdit(p)}
                     onDelete={(p) => setPostToDelete(p)}
                     onToggleLike={(p) => void handleToggleLikePost(p)}
                     onToggleSave={(p) => void handleToggleSavePost(p)}
@@ -739,12 +762,13 @@ function ProfileContent() {
                                 })}
                               </span>
                             </div>
-                            <Link
-                              href={`/edit/${draft.id}`}
-                              className="font-display text-base sm:text-lg font-semibold text-stone-950 dark:text-stone-50 hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors block truncate"
+                            <button
+                              type="button"
+                              onClick={() => handleStartEdit(draft)}
+                              className="text-left font-display text-base sm:text-lg font-semibold text-stone-950 dark:text-stone-50 hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors block truncate w-full"
                             >
                               {draft.title}
-                            </Link>
+                            </button>
                             {draft.excerpt && (
                               <p className="text-xs text-stone-500 dark:text-stone-400 line-clamp-1 mt-0.5">
                                 {draft.excerpt}
@@ -753,12 +777,13 @@ function ProfileContent() {
                           </div>
 
                           <div className="flex items-center gap-2 shrink-0">
-                            <Link
-                              href={`/edit/${draft.id}`}
+                            <button
+                              type="button"
+                              onClick={() => handleStartEdit(draft)}
                               className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 transition-colors"
                             >
                               Continue Editing
-                            </Link>
+                            </button>
                             <button
                               type="button"
                               onClick={() => setPostToDelete(draft)}
@@ -1026,16 +1051,22 @@ function ProfileContent() {
                               className="hover:bg-stone-50/70 dark:hover:bg-stone-900/40"
                             >
                               <td className="py-3 px-4 max-w-xs">
-                                <Link
-                                  href={
-                                    post.status === 'published'
-                                      ? `/post/${post.slug || post.id}`
-                                      : `/edit/${post.id}`
-                                  }
-                                  className="font-medium text-stone-950 dark:text-stone-100 hover:text-[#9a3412] dark:hover:text-[#ea8c55] truncate block"
-                                >
-                                  {post.title}
-                                </Link>
+                                {post.status === 'published' ? (
+                                  <Link
+                                    href={`/post/${post.slug || post.id}`}
+                                    className="font-medium text-stone-950 dark:text-stone-100 hover:text-[#9a3412] dark:hover:text-[#ea8c55] truncate block"
+                                  >
+                                    {post.title}
+                                  </Link>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartEdit(post)}
+                                    className="text-left font-medium text-stone-950 dark:text-stone-100 hover:text-[#9a3412] dark:hover:text-[#ea8c55] truncate block w-full"
+                                  >
+                                    {post.title}
+                                  </button>
+                                )}
                               </td>
                               <td className="py-3 px-4 text-xs text-stone-600 dark:text-stone-400 capitalize">
                                 {post.status}

@@ -120,10 +120,118 @@ interface InlinePostComposerProps {
   mode?: 'feed' | 'embedded' | 'topic';
   hideCourseTemplate?: boolean;
   defaultExpanded?: boolean;
+  editPost?: BlogPost | null;
   onCreated?: (post: BlogPost) => void;
+  onUpdated?: (post: BlogPost) => void;
+  onCancelEdit?: () => void;
   onEmbeddedChange?: (val: EmbeddedComposerValue) => void;
   onSubmitTopic?: (topic: ComposerTopicPayload) => void;
   onCancelTopic?: () => void;
+}
+
+function htmlToEditableText(html: string): string {
+  if (!html) return '';
+  return html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6]|blockquote)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function htmlToMarkdown(html: string): string {
+  if (!html) return '';
+  let md = html;
+  // Code blocks <pre><code class="language-ts">...</code></pre>
+  md = md.replace(
+    /<pre[^>]*>\s*<code(?:[^>]*class="[^"]*language-([a-zA-Z0-9_-]+)[^"]*"[^>]*)?>([\s\S]*?)<\/code>\s*<\/pre>/gi,
+    (_m, lang, code) => `\n\`\`\`${lang || ''}\n${code}\n\`\`\`\n`
+  );
+  md = md.replace(/<pre[^>]*>([\s\S]*?)<\/pre>/gi, '\n```\n$1\n```\n');
+  // Headings
+  md = md.replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '\n# $1\n');
+  md = md.replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, '\n## $1\n');
+  md = md.replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, '\n### $1\n');
+  md = md.replace(/<h4[^>]*>([\s\S]*?)<\/h4>/gi, '\n#### $1\n');
+  // Blockquotes
+  md = md.replace(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/gi, (_m, inner) =>
+    inner
+      .replace(/<\/?p[^>]*>/gi, '\n')
+      .trim()
+      .split('\n')
+      .map((line: string) => `> ${line.trim()}`)
+      .join('\n') + '\n'
+  );
+  // Lists
+  md = md.replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, '- $1\n');
+  md = md.replace(/<\/?(?:ul|ol)[^>]*>/gi, '\n');
+  // Inline formatting
+  md = md.replace(/<(?:strong|b)[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, '**$1**');
+  md = md.replace(/<(?:em|i)[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, '*$1*');
+  md = md.replace(/<code[^>]*>([\s\S]*?)<\/code>/gi, '`$1`');
+  md = md.replace(
+    /<a[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi,
+    '[$2]($1)'
+  );
+  md = md.replace(/<hr\s*\/?>/gi, '\n---\n');
+  md = md.replace(/<br\s*\/?>/gi, '\n');
+  md = md.replace(/<\/p>/gi, '\n\n');
+  md = md.replace(/<[^>]+>/g, '');
+  return md
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function looksLikeMarkdown(text: string): boolean {
+  if (!text || text.trim().length < 3) return false;
+  return (
+    /^#{1,6}\s+\S/m.test(text) ||
+    /\*\*[^*\n]+\*\*/.test(text) ||
+    /__[^_\n]+__/.test(text) ||
+    /```[\s\S]*```/.test(text) ||
+    /`[^`\n]+`/.test(text) ||
+    /\[[^\]]+\]\([^)]+\)/.test(text) ||
+    /^>\s+\S/m.test(text) ||
+    /^(?:[-*+]|\d+\.)\s+\S/m.test(text) ||
+    /^\|.+\|$/m.test(text)
+  );
+}
+
+function renderComposerHighlightedText(text: string) {
+  if (!text) return null;
+  const parts = text.split(/(#[a-zA-Z0-9_]{2,32})/g);
+  return (
+    <>
+      {parts.map((part, idx) =>
+        /^#[a-zA-Z0-9_]{2,32}$/.test(part) ? (
+          <span
+            key={idx}
+            className="text-stone-950 dark:text-white"
+            style={{
+              textShadow: '0.45px 0 0 currentColor, -0.45px 0 0 currentColor',
+            }}
+          >
+            {part}
+          </span>
+        ) : (
+          <span key={idx}>{part}</span>
+        )
+      )}
+      {text.endsWith('\n') ? '\n' : null}
+    </>
+  );
 }
 
 function escapeHtml(text: string): string {
@@ -154,7 +262,10 @@ export default function InlinePostComposer({
   mode = 'feed',
   hideCourseTemplate = false,
   defaultExpanded = false,
+  editPost = null,
   onCreated,
+  onUpdated,
+  onCancelEdit,
   onEmbeddedChange,
   onSubmitTopic,
   onCancelTopic,
@@ -315,7 +426,7 @@ export default function InlinePostComposer({
         templateType: 'product',
         templateData: { products },
         contentHtml: plainTextToParagraphHtml(bodyText),
-        title: topicTitle.trim() || bodyText.trim().split('\n')[0]?.slice(0, 120) || '',
+        title: topicTitle.trim(),
         subtitle: '',
       };
     }
@@ -381,10 +492,7 @@ export default function InlinePostComposer({
       contentHtml: markdownMode
         ? markdownToHtml(bodyText)
         : plainTextToParagraphHtml(bodyText),
-      title:
-        topicTitle.trim() ||
-        bodyText.trim().split('\n')[0]?.replace(/^#+\s*/, '').slice(0, 120) ||
-        '',
+      title: topicTitle.trim(),
       subtitle: '',
     };
   }, [
@@ -723,6 +831,113 @@ export default function InlinePostComposer({
     setTemplate('post');
   };
 
+  const prevEditPostIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!editPost) {
+      if (prevEditPostIdRef.current !== null) {
+        prevEditPostIdRef.current = null;
+        resetForm();
+        setExpanded(defaultExpanded || mode === 'embedded' || mode === 'topic');
+      }
+      return;
+    }
+
+    prevEditPostIdRef.current = editPost.id;
+    const td = editPost.templateData || {};
+    const nextTemplate =
+      editPost.templateType === 'product'
+        ? 'product'
+        : editPost.templateType === 'jobs'
+          ? 'jobs'
+          : 'post';
+    setTemplate(nextTemplate);
+    const rawContent = editPost.content || '';
+    const hasHtmlContent =
+      /<(h[1-6]|pre|code|strong|em|blockquote|ul|ol|p)\b/i.test(
+        editPost.contentHtml || ''
+      );
+    const isMarkdownPost =
+      nextTemplate === 'post' &&
+      (editPost.contentType === 'markdown' ||
+        (Boolean(rawContent) && looksLikeMarkdown(rawContent)) ||
+        /<(h[1-6]|pre|code|strong|em|blockquote|ul|ol)\b/i.test(
+          editPost.contentHtml || ''
+        ));
+    setMarkdownMode(isMarkdownPost);
+    setMarkdownPreview(false);
+    const rawLooksLikeHtml =
+      /<[a-z][\s\S]*>/i.test(rawContent) && !looksLikeMarkdown(rawContent);
+    setBodyText(
+      isMarkdownPost
+        ? rawContent && !rawLooksLikeHtml
+          ? rawContent
+          : hasHtmlContent
+            ? htmlToMarkdown(editPost.contentHtml || rawContent)
+            : htmlToEditableText(editPost.contentHtml || '')
+        : htmlToEditableText(editPost.contentHtml || '')
+    );
+    setTopicTitle(editPost.title || '');
+    setTags(Array.isArray(editPost.tags) ? editPost.tags : []);
+    setVisibility(editPost.visibility || 'public');
+    setAllowedUserIds(
+      Array.isArray(editPost.allowedUserIds) ? editPost.allowedUserIds : []
+    );
+    setScheduledAt(editPost.scheduledAt ? editPost.scheduledAt.slice(0, 16) : '');
+    setMediaItems(Array.isArray(td.media) ? td.media : []);
+    setMediaLayout(td.mediaLayout || 'grid');
+    setMediaCarouselIdx(0);
+    setAudioItems(Array.isArray(td.audios) ? td.audios : []);
+    setDocuments(Array.isArray(td.documents) ? td.documents : []);
+
+    const pollOpts = Array.isArray(td.pollOptions) ? td.pollOptions : [];
+    setPollEnabled(pollOpts.length >= 2);
+    setPollOptions(pollOpts.length >= 2 ? pollOpts : ['', '']);
+
+    if (td.chart) {
+      setChartEnabled(true);
+      setChart(td.chart);
+    } else {
+      setChartEnabled(false);
+    }
+
+    if (td.quiz) {
+      setQuizEnabled(true);
+      setQuiz(td.quiz);
+    } else {
+      setQuizEnabled(false);
+    }
+
+    const qas = Array.isArray(td.qaItems) ? td.qaItems : [];
+    setQaEnabled(qas.length > 0);
+    setQaItems(qas);
+
+    const comps = Array.isArray(td.comparison) ? td.comparison : [];
+    setComparisonEnabled(comps.length >= 2);
+    setComparisonItems(comps);
+
+    setProducts(Array.isArray(td.products) ? td.products : []);
+    if (td.job) {
+      setJobDraft({
+        jobTitle: td.job.jobTitle || '',
+        subtitle: td.job.subtitle || '',
+        company: td.job.company || '',
+        location: td.job.location || '',
+        jobType: td.job.jobType || 'Full-time',
+        workMode: td.job.workMode || 'Remote',
+        salaryRange: td.job.salaryRange || '',
+        experienceLevel: td.job.experienceLevel || '',
+        applyUrl: td.job.applyUrl || '',
+        applyEmail: td.job.applyEmail || '',
+        deadline: td.job.deadline || '',
+        descriptionMarkdown: td.job.descriptionMarkdown || '',
+      });
+    }
+    draftPostIdRef.current = null;
+    setDraftPostId(null);
+    setError('');
+    setExpanded(true);
+  }, [editPost, defaultExpanded, mode]);
+
   const deleteServerFiles = useCallback(
     async (urls: Array<string | undefined | null>) => {
       const cleanUrls = Array.from(
@@ -776,6 +991,7 @@ export default function InlinePostComposer({
   // Auto-save draft while user writes or uploads media in feed mode
   useEffect(() => {
     if (
+      editPost ||
       mode !== 'feed' ||
       !expanded ||
       !user ||
@@ -816,7 +1032,7 @@ export default function InlinePostComposer({
           contentType: template === 'post' && markdownMode ? 'markdown' : 'text',
           content: template === 'post' ? bodyText : built.contentHtml,
           contentHtml: built.contentHtml,
-          category: template === 'jobs' ? 'Business' : 'Essays',
+          category: template === 'jobs' ? 'Business' : '',
           tags: mergedTags,
           status: 'draft',
           visibility,
@@ -868,6 +1084,7 @@ export default function InlinePostComposer({
     buildTemplatePayload,
     detectedHashtags,
     discardingDraft,
+    editPost,
     expanded,
     hasDraftContent,
     markdownMode,
@@ -880,7 +1097,86 @@ export default function InlinePostComposer({
     visibility,
   ]);
 
+  // Warn before refreshing/leaving when composing or editing, and delete auto-draft if user confirms refresh
+  useEffect(() => {
+    const hasUnsavedSession =
+      mode === 'feed' &&
+      expanded &&
+      !submitting &&
+      !discardingDraft &&
+      (draftPostIdRef.current !== null || hasDraftContent || Boolean(editPost));
+    if (!hasUnsavedSession) return;
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    const handlePageHide = () => {
+      if (editPost) return;
+      const draftId = draftPostIdRef.current;
+      if (draftId !== null) {
+        draftPostIdRef.current = null;
+        void fetch(`/api/posts/${draftId}`, {
+          method: 'DELETE',
+          credentials: 'include',
+          keepalive: true,
+        }).catch(() => {});
+      }
+      const urlsToDelete = Array.from(
+        new Set(
+          [
+            ...mediaItems.map((m) => m.url),
+            ...audioItems.map((a) => a.url),
+            ...documents.map((d) => d.url),
+            ...comparisonItems.map((c) => c.imageUrl),
+            ...products.map((p) => p.imageUrl),
+            prodDraft.imageUrl,
+          ]
+            .map((u) => (u || '').trim())
+            .filter(Boolean)
+        )
+      );
+      if (urlsToDelete.length > 0) {
+        void fetch('/api/upload', {
+          method: 'DELETE',
+          credentials: 'include',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ urls: urlsToDelete }),
+        }).catch(() => {});
+      }
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [
+    audioItems,
+    comparisonItems,
+    discardingDraft,
+    documents,
+    editPost,
+    expanded,
+    hasDraftContent,
+    mediaItems,
+    mode,
+    prodDraft.imageUrl,
+    products,
+    submitting,
+  ]);
+
   const handleRequestClose = () => {
+    if (editPost) {
+      resetForm();
+      setExpanded(false);
+      setVisibilityMenuOpen(false);
+      onCancelEdit?.();
+      return;
+    }
     if (draftPostIdRef.current !== null || hasDraftContent) {
       setCloseConfirmOpen(true);
       return;
@@ -947,11 +1243,11 @@ export default function InlinePostComposer({
       const mergedTags = Array.from(new Set([...tags, ...detectedHashtags])).slice(0, 5);
       const mentions = extractMentionsFromText(bodyText);
 
-      const existingDraftId = draftPostIdRef.current;
+      const existingTargetId = editPost ? editPost.id : draftPostIdRef.current;
       const res = await apiFetch(
-        existingDraftId ? `/api/posts/${existingDraftId}` : '/api/posts',
+        existingTargetId ? `/api/posts/${existingTargetId}` : '/api/posts',
         {
-          method: existingDraftId ? 'PATCH' : 'POST',
+          method: existingTargetId ? 'PATCH' : 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
           title: built.title,
@@ -959,7 +1255,7 @@ export default function InlinePostComposer({
           contentType: template === 'post' && markdownMode ? 'markdown' : 'text',
           content: template === 'post' ? bodyText : built.contentHtml,
           contentHtml: built.contentHtml,
-          category: template === 'jobs' ? 'Business' : 'Essays',
+          category: template === 'jobs' ? 'Business' : '',
           tags: mergedTags,
           status: 'published',
           visibility,
@@ -991,10 +1287,14 @@ export default function InlinePostComposer({
       const wasScheduled = Boolean(scheduledAt && new Date(scheduledAt).getTime() > Date.now());
       resetForm();
       setExpanded(false);
-      if (wasScheduled) {
-        setNotice('Post scheduled! It will appear in the feed at your chosen time.');
+      if (editPost) {
+        onUpdated?.(data.post);
+      } else {
+        if (wasScheduled) {
+          setNotice('Post scheduled! It will appear in the feed at your chosen time.');
+        }
+        onCreated?.(data.post);
       }
-      onCreated?.(data.post);
     } finally {
       setSubmitting(false);
     }
@@ -1290,29 +1590,53 @@ export default function InlinePostComposer({
                       }}
                     />
                   ) : (
-                    <textarea
-                      ref={textareaRef}
-                      value={bodyText}
-                      onChange={(e) => handleBodyTextChange(e.target.value)}
-                      rows={5}
-                      placeholder="Write your post in Markdown... (# Heading, **bold**, *italic*, ```code```)"
-                      className="w-full min-h-24 max-h-72 px-0 py-0 text-sm font-mono leading-6 border-0 bg-transparent text-stone-950 dark:text-stone-50 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-0 resize-none overflow-y-auto"
-                    />
+                    <div className="relative max-h-72 overflow-y-auto">
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none min-h-24 whitespace-pre-wrap break-words text-sm font-mono leading-6 text-stone-950 dark:text-stone-50"
+                      >
+                        {renderComposerHighlightedText(bodyText)}
+                      </div>
+                      <textarea
+                        ref={textareaRef}
+                        value={bodyText}
+                        onChange={(e) => handleBodyTextChange(e.target.value)}
+                        rows={5}
+                        placeholder="Write your post in Markdown... (# Heading, **bold**, *italic*, ```code```)"
+                        className="absolute inset-0 z-10 w-full h-full px-0 py-0 text-sm font-mono leading-6 border-0 bg-transparent text-transparent caret-stone-950 dark:caret-white selection:bg-[#9a3412]/20 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-0 resize-none overflow-hidden"
+                      />
+                    </div>
                   )}
                 </div>
               ) : (
-                <textarea
-                  ref={textareaRef}
-                  value={bodyText}
-                  onChange={(e) => handleBodyTextChange(e.target.value)}
-                  rows={1}
-                  placeholder={
-                    template === 'product'
-                      ? 'Write about your products...'
-                      : `What's on your mind, ${firstName}?`
-                  }
-                  className="w-full px-0 py-0 text-base leading-6 border-0 bg-transparent text-stone-950 dark:text-stone-50 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-0 resize-none overflow-hidden"
-                />
+                <div className="relative">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none min-h-6 whitespace-pre-wrap break-words text-base leading-6 text-stone-950 dark:text-stone-50"
+                  >
+                    {renderComposerHighlightedText(bodyText)}
+                  </div>
+                  <textarea
+                    ref={textareaRef}
+                    value={bodyText}
+                    onChange={(e) => handleBodyTextChange(e.target.value)}
+                    onPaste={(e) => {
+                      if (template !== 'post' || markdownMode) return;
+                      const pasted = e.clipboardData?.getData('text/plain') || '';
+                      if (looksLikeMarkdown(pasted)) {
+                        setMarkdownMode(true);
+                        setMarkdownPreview(false);
+                      }
+                    }}
+                    rows={1}
+                    placeholder={
+                      template === 'product'
+                        ? 'Write about your products...'
+                        : `What's on your mind, ${firstName}?`
+                    }
+                    className="absolute inset-0 z-10 w-full h-full px-0 py-0 text-base leading-6 border-0 bg-transparent text-transparent caret-stone-950 dark:caret-white selection:bg-[#9a3412]/20 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-0 resize-none overflow-hidden"
+                  />
+                </div>
               )}
 
               {/* @Mention Followers Autocomplete Dropdown */}
@@ -1351,19 +1675,6 @@ export default function InlinePostComposer({
                         )}
                       </span>
                     </button>
-                  ))}
-                </div>
-              )}
-
-              {detectedHashtags.length > 0 && (
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                  {detectedHashtags.map((t) => (
-                    <span
-                      key={t}
-                      className="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55]"
-                    >
-                      #{t}
-                    </span>
                   ))}
                 </div>
               )}
@@ -2833,11 +3144,13 @@ export default function InlinePostComposer({
                     <Send className="w-3.5 h-3.5" />
                   )}
                   <span>
-                    {mode === 'topic'
-                      ? 'Save Topic'
-                      : scheduledAt
-                        ? 'Schedule'
-                        : 'Post'}
+                    {editPost
+                      ? 'Save Changes'
+                      : mode === 'topic'
+                        ? 'Save Topic'
+                        : scheduledAt
+                          ? 'Schedule'
+                          : 'Post'}
                   </span>
                 </Button>
               </div>

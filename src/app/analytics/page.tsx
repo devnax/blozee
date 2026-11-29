@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
 import ConfirmDeleteModal from '@/components/ConfirmDeleteModal';
-import type { AnalyticsSummary } from '@/lib/types';
+import EditPostDialog from '@/components/EditPostDialog';
+import type { AnalyticsSummary, BlogPost } from '@/lib/types';
 
 export default function AnalyticsPage() {
   const { user, authLoading, apiFetch } = useApp();
@@ -18,6 +19,18 @@ export default function AnalyticsPage() {
     null
   );
   const [deleting, setDeleting] = useState(false);
+  const [editingPost, setEditingPost] = useState<BlogPost | null>(null);
+
+  const handleOpenEdit = async (postId: number) => {
+    try {
+      const res = await apiFetch(`/api/posts/${postId}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as { post?: BlogPost };
+      if (data.post) setEditingPost(data.post);
+    } catch {
+      // Ignore fetch errors
+    }
+  };
 
   const loadAnalytics = useCallback(async () => {
     if (!user) {
@@ -399,13 +412,14 @@ export default function AnalyticsPage() {
                       </td>
                       <td className="py-3 px-6 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-3">
-                          <Link
-                            href={`/edit/${post.id}`}
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenEdit(post.id)}
                             aria-label={`Edit ${post.title}`}
                             className="text-stone-500 hover:text-stone-950 dark:hover:text-stone-100"
                           >
                             <Edit3 className="w-4 h-4" />
-                          </Link>
+                          </button>
                           <button
                             type="button"
                             aria-label={`Delete ${post.title}`}
@@ -438,6 +452,14 @@ export default function AnalyticsPage() {
         loading={deleting}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => void handleConfirmDeletePost()}
+      />
+      <EditPostDialog
+        post={editingPost}
+        onClose={() => setEditingPost(null)}
+        onUpdated={() => {
+          setEditingPost(null);
+          void loadAnalytics();
+        }}
       />
     </div>
   );

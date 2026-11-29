@@ -286,6 +286,8 @@ export interface BlogPost {
   authorFollowedByMe?: boolean;
   title: string;
   subtitle: string;
+  contentType?: 'text' | 'markdown';
+  content?: string;
   contentHtml: string;
   excerpt: string;
   coverImage: string;

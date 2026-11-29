@@ -30,6 +30,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
 import ConfirmDeleteModal from '@/components/ConfirmDeleteModal';
+import EditPostDialog from '@/components/EditPostDialog';
 import PostTemplateRenderer, {
   hasRenderableTemplateContent,
 } from '@/components/PostTemplateRenderer';
@@ -144,6 +145,7 @@ export default function PostReaderClient({
   const { user, apiFetch, resolveMediaUrl } = useApp();
 
   const [post, setPost] = useState<BlogPost>(initialPost);
+  const [editingPost, setEditingPost] = useState<BlogPost | null>(null);
   const [authorProfile, setAuthorProfile] = useState<AuthorPublicProfile | null>(
     initialAuthorProfile
   );
@@ -772,13 +774,14 @@ export default function PostReaderClient({
             <article className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] p-6 sm:p-10 shadow-2xs">
               {isAuthor && (
                 <div className="flex items-center justify-end gap-2 mb-5">
-                  <Link
-                    href={`/edit/${post.id}`}
+                  <button
+                    type="button"
+                    onClick={() => setEditingPost(post)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-800 dark:text-stone-200"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
                     Edit
-                  </Link>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteOpen(true)}
@@ -1614,6 +1617,15 @@ export default function PostReaderClient({
           </form>
         </DialogContent>
       </Dialog>
+      <EditPostDialog
+        post={editingPost}
+        onClose={() => setEditingPost(null)}
+        onUpdated={(updated) => {
+          setPost(updated);
+          setEditingPost(null);
+          router.refresh();
+        }}
+      />
     </>
   );
 }

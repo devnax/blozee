@@ -24,7 +24,6 @@ export default function robots(): MetadataRoute.Robots {
           '/auth',
           '/settings',
           '/write',
-          '/edit/',
           '/profile',
           '/analytics',
         ],

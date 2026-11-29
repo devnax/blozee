@@ -169,8 +169,10 @@ async function ensureUserExtendedColumns() {
           ADD COLUMN IF NOT EXISTS reposts_count integer NOT NULL DEFAULT 0,
           ADD COLUMN IF NOT EXISTS type text NOT NULL DEFAULT 'feed',
           ADD COLUMN IF NOT EXISTS template_type text NOT NULL DEFAULT 'text',
-          ADD COLUMN IF NOT EXISTS template_data jsonb NOT NULL DEFAULT '{}'::jsonb,
           ADD COLUMN IF NOT EXISTS repost_of_id integer REFERENCES posts(id) ON DELETE CASCADE;
+        ALTER TABLE posts
+          DROP COLUMN IF EXISTS template_data,
+          DROP COLUMN IF EXISTS tags;
         CREATE INDEX IF NOT EXISTS posts_status_published_at_idx ON posts (status, published_at DESC);
         CREATE INDEX IF NOT EXISTS posts_repost_of_id_idx ON posts (repost_of_id) WHERE repost_of_id IS NOT NULL;
         CREATE TABLE IF NOT EXISTS saved_posts (
@@ -764,7 +766,6 @@ const postCardSelection = {
   excerpt: posts.excerpt,
   coverImage: posts.coverImage,
   category: posts.category,
-  tags: posts.tags,
   status: posts.status,
   visibility: posts.visibility,
   allowedUserIds: posts.allowedUserIds,
@@ -873,6 +874,8 @@ function mapPostRow(
     authorFollowedByMe: followedAuthorSet ? followedAuthorSet.has(row.post.authorId) : false,
     title: row.post.title,
     subtitle: row.post.subtitle,
+    contentType: row.post.contentType === 'markdown' ? 'markdown' : 'text',
+    content: row.post.content || '',
     contentHtml:
       row.post.contentType === 'markdown' && row.post.content
         ? markdownToHtml(row.post.content)
@@ -880,7 +883,7 @@ function mapPostRow(
     excerpt: row.post.excerpt,
     coverImage: row.post.coverImage,
     category: normalizeCategory(row.post.category),
-    tags: Array.isArray(row.post.tags) ? row.post.tags : [],
+    tags: [],
     status: row.post.status === 'draft' ? 'draft' : 'published',
     visibility: normalizeVisibility(row.post.visibility),
     allowedUserIds: Array.isArray(row.post.allowedUserIds) ? row.post.allowedUserIds : [],
@@ -1326,7 +1329,7 @@ async function attachNormalizedPostData(mappedPosts: BlogPost[]): Promise<BlogPo
 
     return {
       ...p,
-      tags: agg.tags && agg.tags.length > 0 ? agg.tags : p.tags,
+      tags: agg.tags ?? [],
       mentions: agg.mentions && agg.mentions.length > 0 ? agg.mentions : p.mentions,
       templateData: td,
     };
@@ -1379,7 +1382,7 @@ async function attachRepostedAndPollData(
         excerpt: row.post.excerpt,
         coverImage: row.post.coverImage,
         category: normalizeCategory(row.post.category),
-        tags: Array.isArray(row.post.tags) ? row.post.tags : [],
+        tags: [],
         readingTimeMinutes: row.post.readingTimeMinutes,
         type: normalizePostType(row.post.type, tType),
         templateType: tType,
@@ -1503,8 +1506,9 @@ async function getCategoryCountsCached(): Promise<Record<string, number>> {
   for (const c of BLOG_CATEGORIES) categoryCounts[c] = 0;
   for (const r of catRows) {
     const n = Number(r.count);
-    categoryCounts[r.category] = n;
     categoryCounts.All += n;
+    if (!r.category) continue;
+    categoryCounts[r.category] = n;
   }
 
   global._categoryCountsCache = {
@@ -1649,7 +1653,9 @@ export async function listPublishedPostsFeed(options: {
 
     if (options.tag?.trim()) {
       const normalizedTag = options.tag.trim().toLowerCase();
-      conditions.push(sql`${posts.tags} @> ${JSON.stringify([normalizedTag])}::jsonb`);
+      conditions.push(
+        sql`EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = ${posts.id} AND pt.tag = ${normalizedTag})`
+      );
     }
 
     const hasSearch = Boolean(options.search?.trim());
@@ -2676,7 +2682,6 @@ export async function togglePostRepost(
           title: posts.title,
           excerpt: posts.excerpt,
           category: posts.category,
-          tags: posts.tags,
           status: posts.status,
         })
         .from(posts)
@@ -2782,7 +2787,6 @@ export async function togglePostRepost(
           excerpt: cleanComment || rootPost.excerpt,
           coverImage: '',
           category: rootPost.category,
-          tags: Array.isArray(rootPost.tags) ? rootPost.tags : [],
           status: 'published',
           type: 'feed',
           templateType: 'text',
@@ -3024,7 +3028,7 @@ export async function createBlogPost(input: {
   contentHtml: string;
   excerpt: string;
   coverImage: string;
-  category: BlogCategory;
+  category: BlogCategory | '';
   tags: string[];
   status: 'draft' | 'published';
   visibility?: PostVisibility;
@@ -3039,9 +3043,19 @@ export async function createBlogPost(input: {
 }) {
   try {
     await ensureUserExtendedColumns();
-    const slug = await generateUniqueSlug(input.title.trim() || input.templateType || 'post');
     const templateType = normalizeTemplateType(input.templateType);
     const postType = normalizePostType(input.type, templateType);
+    const isInlinePost =
+      !input.title.trim() &&
+      (postType === 'feed' ||
+        postType === 'product' ||
+        templateType === 'post' ||
+        templateType === 'text');
+    const slug = await generateUniqueSlug(
+      isInlinePost
+        ? crypto.randomBytes(5).toString('hex')
+        : input.title.trim() || input.templateType || 'post'
+    );
     const templateData = sanitizeTemplateData(templateType, input.templateData ?? {});
     const visibility = normalizeVisibility(input.visibility);
     const allowedUserIds =
@@ -3073,7 +3087,6 @@ export async function createBlogPost(input: {
           excerpt: input.excerpt,
           coverImage: input.coverImage,
           category: input.category,
-          tags: input.tags,
           status: input.status,
           visibility,
           allowedUserIds,
@@ -3152,7 +3165,7 @@ export async function updateBlogPost(
     contentHtml: string;
     excerpt: string;
     coverImage: string;
-    category: BlogCategory;
+    category: BlogCategory | '';
     tags: string[];
     status: 'draft' | 'published';
     visibility?: PostVisibility;
@@ -3184,7 +3197,10 @@ export async function updateBlogPost(
     const nextSlug =
       existing.slug && existing.slug.trim()
         ? existing.slug
-        : await generateUniqueSlug(input.title, postId);
+        : await generateUniqueSlug(
+            input.title.trim() || crypto.randomBytes(5).toString('hex'),
+            postId
+          );
 
     const templateType =
       input.templateType !== undefined
@@ -3237,7 +3253,6 @@ export async function updateBlogPost(
           excerpt: input.excerpt,
           coverImage: input.coverImage,
           category: input.category,
-          tags: input.tags,
           status: input.status,
           visibility,
           allowedUserIds,
@@ -4106,7 +4121,6 @@ export async function seedStarterPostsForAuthor(authorId: number): Promise<numbe
             excerpt: item.subtitle,
             coverImage: resolveAssetToR2Url(item.coverImage, r2BaseUrl),
             category: item.category,
-            tags: item.tags,
             status: 'published',
             readingTimeMinutes: item.readingTimeMinutes,
             viewsCount: views,
@@ -4115,6 +4129,18 @@ export async function seedStarterPostsForAuthor(authorId: number): Promise<numbe
             publishedAt: pubDate,
           })
           .returning();
+
+        if (item.tags.length > 0) {
+          await tx
+            .insert(postTags)
+            .values(
+              item.tags.map((tag) => ({
+                postId: inserted.id,
+                tag: tag.trim().toLowerCase(),
+              }))
+            )
+            .onConflictDoNothing();
+        }
 
         for (let d = 6; d >= 0; d--) {
           const statDate = new Date(today);
