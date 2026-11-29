@@ -668,17 +668,10 @@ export default function Navbar() {
   const mobileBarRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!avatarMenuOpen && !notifMenuOpen && !searchPopoverOpen) return;
+    if (!searchPopoverOpen) return;
 
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as Node;
-      if (
-        menuContainerRef.current &&
-        !menuContainerRef.current.contains(target)
-      ) {
-        setAvatarMenuOpen(false);
-        setNotifMenuOpen(false);
-      }
       if (
         searchPopoverContainerRef.current &&
         !searchPopoverContainerRef.current.contains(target) &&
@@ -690,8 +683,6 @@ export default function Navbar() {
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setAvatarMenuOpen(false);
-        setNotifMenuOpen(false);
         setSearchPopoverOpen(false);
       }
     };
@@ -702,7 +693,7 @@ export default function Navbar() {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [avatarMenuOpen, notifMenuOpen, searchPopoverOpen]);
+  }, [searchPopoverOpen]);
 
   const initials =
     user?.displayName
