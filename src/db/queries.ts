@@ -277,6 +277,20 @@ async function ensureUserExtendedColumns() {
           created_at timestamp DEFAULT now() NOT NULL
         );
         CREATE INDEX IF NOT EXISTS course_topics_lesson_pos_idx ON course_topics (lesson_id, position, id);
+        CREATE TABLE IF NOT EXISTS job_applications (
+          id serial PRIMARY KEY NOT NULL,
+          post_id integer NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+          applicant_id integer REFERENCES users(id) ON DELETE SET NULL,
+          full_name text NOT NULL,
+          email text NOT NULL,
+          portfolio_url text DEFAULT '' NOT NULL,
+          resume_url text DEFAULT '' NOT NULL,
+          cover_note text DEFAULT '' NOT NULL,
+          status text DEFAULT 'submitted' NOT NULL,
+          created_at timestamp DEFAULT now() NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS job_applications_post_email_idx ON job_applications (post_id, email);
+        CREATE INDEX IF NOT EXISTS job_applications_post_idx ON job_applications (post_id, created_at);
       `);
 
       const missingSlugRows = await db

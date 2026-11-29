@@ -25,6 +25,7 @@ interface SharePostMenuProps {
   postSlug?: string;
   title: string;
   compact?: boolean;
+  iconOnly?: boolean;
 }
 
 export default function SharePostMenu({
@@ -32,6 +33,7 @@ export default function SharePostMenu({
   postSlug,
   title,
   compact = false,
+  iconOnly = false,
 }: SharePostMenuProps) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -94,10 +96,20 @@ export default function SharePostMenu({
           type="button"
           variant={compact ? 'ghost' : 'outline'}
           size="sm"
-          className={compact ? 'h-8 px-3 text-xs' : 'h-8 px-3.5 text-xs'}
+          aria-label="Share"
+          title="Share"
+          className={
+            iconOnly
+              ? 'h-8 px-2.5 text-xs'
+              : compact
+                ? 'h-8 px-3 text-xs'
+                : 'h-8 px-3.5 text-xs'
+          }
         >
-          <Share2 className="w-3.5 h-3.5" />
-          <span className={compact ? 'hidden sm:inline' : ''}>Share</span>
+          <Share2 className="w-4 h-4" />
+          {!iconOnly && (
+            <span className={compact ? 'hidden sm:inline' : ''}>Share</span>
+          )}
         </Button>
       </DropdownMenuTrigger>
 

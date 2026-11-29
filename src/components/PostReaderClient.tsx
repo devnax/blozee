@@ -16,6 +16,7 @@ import {
   Linkedin,
   Loader2,
   MessageSquare,
+  MoreHorizontal,
   Repeat2,
   Reply,
   ShoppingBag,
@@ -23,6 +24,7 @@ import {
   Trash2,
   Twitter,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -31,6 +33,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
 import ConfirmDeleteModal from '@/components/ConfirmDeleteModal';
 import EditPostDialog from '@/components/EditPostDialog';
+import JobApplicationDialog from '@/components/JobApplicationDialog';
 import PostTemplateRenderer, {
   hasRenderableTemplateContent,
 } from '@/components/PostTemplateRenderer';
@@ -38,6 +41,13 @@ import RepostModal from '@/components/RepostModal';
 import SafeImage from '@/components/SafeImage';
 import SharePostMenu from '@/components/SharePostMenu';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   Dialog,
   DialogContent,
@@ -146,6 +156,7 @@ export default function PostReaderClient({
 
   const [post, setPost] = useState<BlogPost>(initialPost);
   const [editingPost, setEditingPost] = useState<BlogPost | null>(null);
+  const [applicantsOpen, setApplicantsOpen] = useState(false);
   const [authorProfile, setAuthorProfile] = useState<AuthorPublicProfile | null>(
     initialAuthorProfile
   );
@@ -771,27 +782,122 @@ export default function PostReaderClient({
           {/* CENTER COLUMN: Paper 1 (Main Essay) + Paper 2 (Comments) — Only Center Cards Have Bg */}
           <main className="flex-1 min-w-0 w-full space-y-6 order-1 lg:order-2">
             {/* PAPER 1: Main Post */}
-            <article className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] p-6 sm:p-10 shadow-2xs">
-              {isAuthor && (
-                <div className="flex items-center justify-end gap-2 mb-5">
-                  <button
-                    type="button"
-                    onClick={() => setEditingPost(post)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-800 dark:text-stone-200"
+            <article className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] p-4 sm:p-5 shadow-2xs">
+              <div className="flex items-start justify-between gap-3 pb-3 border-b border-stone-200/80 dark:border-stone-800">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Link
+                    href={getUserProfilePath({
+                      id: post.authorId,
+                      username: post.authorUsername,
+                    })}
+                    className="shrink-0"
                   >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Delete
-                  </button>
+                    <AvatarCircle
+                      photo={resolveMediaUrl(post.authorPhoto)}
+                      name={post.authorName}
+                      size="sm"
+                    />
+                  </Link>
+                  <div className="min-w-0">
+                    <Link
+                      href={getUserProfilePath({
+                        id: post.authorId,
+                        username: post.authorUsername,
+                      })}
+                      className="text-sm font-semibold text-stone-950 dark:text-stone-50 hover:text-[#9a3412] dark:hover:text-[#ea8c55] truncate block transition-colors"
+                    >
+                      {post.authorName}
+                    </Link>
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400 mt-0.5">
+                      {normalizePostType(post.type, post.templateType) === 'article' &&
+                        post.category && (
+                          <>
+                            <span className="font-semibold text-[#9a3412] dark:text-[#ea8c55]">
+                              {post.category}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                          </>
+                        )}
+                      {normalizePostType(post.type, post.templateType) === 'course' && (
+                        <>
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#9a3412] dark:text-[#ea8c55]">
+                            <GraduationCap className="w-3.5 h-3.5" />
+                            <span>Course</span>
+                          </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      {normalizePostType(post.type, post.templateType) === 'product' && (
+                        <>
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#9a3412] dark:text-[#ea8c55]">
+                            <ShoppingBag className="w-3.5 h-3.5" />
+                            <span>Product</span>
+                          </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      {normalizePostType(post.type, post.templateType) === 'job' && (
+                        <>
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#9a3412] dark:text-[#ea8c55]">
+                            <Briefcase className="w-3.5 h-3.5" />
+                            <span>Job</span>
+                          </span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      <span>
+                        {new Date(post.publishedAt).toLocaleDateString('en-US', {
+                          month: 'long',
+                          day: 'numeric',
+                          year: 'numeric',
+                        })}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">{post.readingTimeMinutes} min read</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">
+                        {post.viewsCount.toLocaleString()} views
+                      </span>
+                    </div>
+                  </div>
                 </div>
-              )}
+
+                {isAuthor && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="Post options"
+                        className="text-stone-500 hover:text-stone-950 dark:text-stone-400 dark:hover:text-stone-50 shrink-0"
+                      >
+                        <MoreHorizontal className="w-4 h-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-44">
+                      <DropdownMenuItem onClick={() => setEditingPost(post)}>
+                        <Edit3 className="w-3.5 h-3.5 mr-2" />
+                        <span>Edit</span>
+                      </DropdownMenuItem>
+                      {(post.type === 'job' || post.templateType === 'jobs') && (
+                        <DropdownMenuItem onClick={() => setApplicantsOpen(true)}>
+                          <Users className="w-3.5 h-3.5 mr-2" />
+                          <span>Applications</span>
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onClick={() => setConfirmDeleteOpen(true)}
+                        className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 mr-2" />
+                        <span>Delete</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+              </div>
 
               {(() => {
                 const postType = normalizePostType(post.type, post.templateType);
@@ -817,84 +923,31 @@ export default function PostReaderClient({
 
                 return (
                   <>
-                    <header className="pb-6 border-b border-stone-200/80 dark:border-stone-800">
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400 mb-3">
-                        {postType === 'article' && (
-                          <>
-                            <span className="font-semibold text-[#9a3412] dark:text-[#ea8c55]">
-                              {post.category}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                          </>
-                        )}
-                        {postType === 'course' && (
-                          <>
-                            <span className="inline-flex items-center gap-1 font-semibold text-[#9a3412] dark:text-[#ea8c55]">
-                              <GraduationCap className="w-3.5 h-3.5" />
-                              <span>Course</span>
-                            </span>
-                            <span aria-hidden="true">·</span>
-                          </>
-                        )}
-                        {postType === 'product' && (
-                          <>
-                            <span className="inline-flex items-center gap-1 font-semibold text-[#9a3412] dark:text-[#ea8c55]">
-                              <ShoppingBag className="w-3.5 h-3.5" />
-                              <span>Product</span>
-                            </span>
-                            <span aria-hidden="true">·</span>
-                          </>
-                        )}
-                        {postType === 'job' && (
-                          <>
-                            <span className="inline-flex items-center gap-1 font-semibold text-[#9a3412] dark:text-[#ea8c55]">
-                              <Briefcase className="w-3.5 h-3.5" />
-                              <span>Job</span>
-                            </span>
-                            <span aria-hidden="true">·</span>
-                          </>
-                        )}
-                        <span>
-                          {new Date(post.publishedAt).toLocaleDateString('en-US', {
-                            month: 'long',
-                            day: 'numeric',
-                            year: 'numeric',
-                          })}
+                    {post.status === 'draft' && (
+                      <div className="mt-2.5">
+                        <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-xs font-medium">
+                          Draft
                         </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">{post.readingTimeMinutes} min read</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">
-                          {post.viewsCount.toLocaleString()} views
-                        </span>
-                        {post.status === 'draft' && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-semibold text-amber-700 dark:text-amber-400">
-                              Draft
-                            </span>
-                          </>
-                        )}
                       </div>
+                    )}
 
-                      {!post.repostedPost &&
-                        (postType === 'article' ||
-                          postType === 'course' ||
-                          showProductHeading ||
-                          (postType === 'job' && !post.templateData?.job)) &&
-                        post.title.trim() && (
-                          <div className="space-y-2">
-                            <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-stone-950 dark:text-stone-50 leading-tight">
-                              {post.title}
-                            </h1>
-                            {post.subtitle.trim() && (
-                              <p className="text-base sm:text-lg text-stone-600 dark:text-stone-300 leading-relaxed">
-                                {post.subtitle}
-                              </p>
-                            )}
-                          </div>
-                        )}
-                    </header>
+                    {!post.repostedPost &&
+                      (postType === 'article' ||
+                        postType === 'course' ||
+                        showProductHeading ||
+                        (postType === 'job' && !post.templateData?.job)) &&
+                      post.title.trim() && (
+                        <div className="space-y-2 mt-4">
+                          <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-stone-950 dark:text-stone-50 leading-tight">
+                            {post.title}
+                          </h1>
+                          {post.subtitle.trim() && (
+                            <p className="text-base sm:text-lg text-stone-600 dark:text-stone-300 leading-relaxed">
+                              {post.subtitle}
+                            </p>
+                          )}
+                        </div>
+                      )}
 
                     {post.repostedPost ? (
                       <div className="my-6 space-y-4">
@@ -995,13 +1048,14 @@ export default function PostReaderClient({
                           post.templateData,
                           post.courseLessons
                         ) && (
-                          <div className="my-6 -mx-5 sm:mx-0">
+                          <div className="my-4">
                             <PostTemplateRenderer
                               postId={post.id}
                               templateType={effectiveTemplateType}
                               templateData={post.templateData}
                               courseLessons={post.courseLessons}
                               pollResults={post.pollResults ?? null}
+                              compact
                               onPollVoted={(s) => handlePollVoted(post.id, s)}
                             />
                           </div>
@@ -1035,15 +1089,15 @@ export default function PostReaderClient({
                 </div>
               )}
 
-              {/* Bottom Action Strip: Mobile = Icon-only, Desktop = Icon + Count & Label */}
-              <div className="mt-6 pt-5 border-t border-stone-200/80 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
-                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5">
+              {/* Bottom Action Strip: Icons and counts only */}
+              <div className="mt-4 pt-3.5 border-t border-stone-200/80 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                   <button
                     type="button"
                     disabled={liking || post.status !== 'published'}
                     onClick={() => void handleToggleLike()}
                     aria-label={post.likedByMe ? 'Unlike post' : 'Like post'}
-                    className={`inline-flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium rounded-lg border transition-colors tabular-nums disabled:opacity-75 ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors tabular-nums disabled:opacity-75 ${
                       post.likedByMe
                         ? 'border-[#9a3412] dark:border-[#ea8c55] bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55]'
                         : 'border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1e222d] hover:bg-stone-50 dark:hover:bg-stone-800 text-stone-800 dark:text-stone-200'
@@ -1056,21 +1110,16 @@ export default function PostReaderClient({
                         className={`w-4 h-4 ${post.likedByMe ? 'fill-current' : ''}`}
                       />
                     )}
-                    <span className="hidden sm:inline">
-                      {post.likesCount.toLocaleString()}{' '}
-                      {post.likesCount === 1 ? 'Like' : 'Likes'}
-                    </span>
+                    <span>{post.likesCount.toLocaleString()}</span>
                   </button>
 
                   <a
                     href="#discussion"
                     aria-label="Comments"
-                    className="inline-flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1e222d] hover:bg-stone-50 dark:hover:bg-stone-800 text-stone-800 dark:text-stone-200 tabular-nums"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1e222d] hover:bg-stone-50 dark:hover:bg-stone-800 text-stone-800 dark:text-stone-200 tabular-nums"
                   >
                     <MessageSquare className="w-4 h-4" />
-                    <span className="hidden sm:inline">
-                      {post.commentsCount.toLocaleString()} Comments
-                    </span>
+                    <span>{post.commentsCount.toLocaleString()}</span>
                   </a>
 
                   {!isAuthor && (
@@ -1084,19 +1133,16 @@ export default function PostReaderClient({
                           ? 'Manage or remove repost'
                           : 'Share this post to your feed'
                       }
-                      className={`inline-flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium rounded-lg border transition-colors tabular-nums disabled:opacity-75 ${
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border transition-colors tabular-nums disabled:opacity-75 ${
                         post.repostedByMe
                           ? 'border-[#9a3412] dark:border-[#ea8c55] bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55]'
                           : 'border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1e222d] hover:bg-stone-50 dark:hover:bg-stone-800 text-stone-800 dark:text-stone-200'
                       }`}
                     >
                       <Repeat2 className="w-4 h-4" />
-                      <span className="hidden sm:inline">
-                        {post.repostsCount > 0
-                          ? `${post.repostsCount.toLocaleString()} `
-                          : ''}
-                        {post.repostedByMe ? 'Reposted' : 'Repost'}
-                      </span>
+                      {post.repostsCount > 0 && (
+                        <span>{post.repostsCount.toLocaleString()}</span>
+                      )}
                     </button>
                   )}
 
@@ -1105,7 +1151,8 @@ export default function PostReaderClient({
                     disabled={saving || post.status !== 'published'}
                     onClick={() => void handleToggleSave()}
                     aria-label={post.savedByMe ? 'Saved' : 'Save'}
-                    className={`inline-flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium rounded-lg border transition-colors disabled:opacity-75 ${
+                    title={post.savedByMe ? 'Saved' : 'Save'}
+                    className={`inline-flex items-center justify-center p-2 text-xs font-medium rounded-lg border transition-colors disabled:opacity-75 ${
                       post.savedByMe
                         ? 'border-[#9a3412] dark:border-[#ea8c55] bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55]'
                         : 'border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1e222d] hover:bg-stone-50 dark:hover:bg-stone-800 text-stone-800 dark:text-stone-200'
@@ -1118,13 +1165,10 @@ export default function PostReaderClient({
                         className={`w-4 h-4 ${post.savedByMe ? 'fill-current' : ''}`}
                       />
                     )}
-                    <span className="hidden sm:inline">
-                      {post.savedByMe ? 'Saved' : 'Save'}
-                    </span>
                   </button>
                 </div>
 
-                <div className="flex items-center gap-1.5 sm:gap-2">
+                <div className="flex items-center gap-1.5">
                   {post.status === 'published' && !isAuthor && (
                     <button
                       type="button"
@@ -1135,12 +1179,11 @@ export default function PostReaderClient({
                           label: post.title,
                         })
                       }
-                      aria-label="Report essay"
-                      title="Report essay"
-                      className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1e222d] hover:bg-stone-50 dark:hover:bg-stone-800 text-stone-600 dark:text-stone-300 hover:text-amber-700 dark:hover:text-amber-400 transition-colors"
+                      aria-label="Report post"
+                      title="Report post"
+                      className="inline-flex items-center justify-center p-2 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1e222d] hover:bg-stone-50 dark:hover:bg-stone-800 text-stone-600 dark:text-stone-300 hover:text-amber-700 dark:hover:text-amber-400 transition-colors"
                     >
                       <Flag className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Report</span>
                     </button>
                   )}
                   <SharePostMenu
@@ -1148,6 +1191,7 @@ export default function PostReaderClient({
                     postSlug={post.slug}
                     title={post.title}
                     compact
+                    iconOnly
                   />
                 </div>
               </div>
@@ -1168,15 +1212,15 @@ export default function PostReaderClient({
             {/* PAPER 2: Comments Section */}
             <section
               id="discussion"
-              className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] p-6 sm:p-8 shadow-2xs"
+              className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] p-4 shadow-2xs"
             >
-              <h2 className="text-xl font-semibold text-stone-950 dark:text-stone-50 mb-5">
+              <h2 className="text-lg font-semibold text-stone-950 dark:text-stone-50 mb-3">
                 Discussion ({comments.length})
               </h2>
 
               {user ? (
                 user.emailVerified ? (
-                  <form onSubmit={handleAddComment} className="mb-8">
+                  <form onSubmit={handleAddComment} className="mb-5">
                     <textarea
                       value={commentBody}
                       onChange={(e) => setCommentBody(e.target.value)}
@@ -1626,6 +1670,17 @@ export default function PostReaderClient({
           router.refresh();
         }}
       />
+
+      {(post.type === 'job' || post.templateType === 'jobs') && (
+        <JobApplicationDialog
+          open={applicantsOpen}
+          postId={post.id}
+          jobTitle={post.templateData?.job?.jobTitle || post.title || 'Job Opening'}
+          company={post.templateData?.job?.company}
+          isAuthor={isAuthor}
+          onClose={() => setApplicantsOpen(false)}
+        />
+      )}
     </>
   );
 }

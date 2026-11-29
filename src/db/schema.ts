@@ -371,6 +371,30 @@ export const postMentions = pgTable(
   ]
 );
 
+export const jobApplications = pgTable(
+  'job_applications',
+  {
+    id: serial('id').primaryKey(),
+    postId: integer('post_id')
+      .references(() => posts.id, { onDelete: 'cascade' })
+      .notNull(),
+    applicantId: integer('applicant_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    fullName: text('full_name').notNull(),
+    email: text('email').notNull(),
+    portfolioUrl: text('portfolio_url').notNull().default(''),
+    resumeUrl: text('resume_url').notNull().default(''),
+    coverNote: text('cover_note').notNull().default(''),
+    status: text('status').notNull().default('submitted'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('job_applications_post_email_idx').on(table.postId, table.email),
+    index('job_applications_post_idx').on(table.postId, table.createdAt),
+  ]
+);
+
 export const postMetas = pgTable(
   'post_metas',
   {

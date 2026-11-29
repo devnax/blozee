@@ -99,7 +99,7 @@ export default function NotificationBellMenu({
       <PopoverTrigger asChild>
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           size="icon"
           aria-label={
             unreadCount > 0

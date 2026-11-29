@@ -14,6 +14,7 @@ import {
   LogOut,
   Mail,
   MailWarning,
+  Pencil,
   PenLine,
   Plus,
   RotateCcw,
@@ -29,6 +30,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
+import ImageEditorModal from '@/components/ImageEditorModal';
 import SafeImage from '@/components/SafeImage';
 import { GENERATED_ASSETS, VALIDATION_LIMITS } from '@/lib/constants';
 import { getUserProfilePath, uploadImageToR2 } from '@/lib/sanitize';
@@ -76,6 +78,12 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
+  const [editorTarget, setEditorTarget] = useState<{
+    kind: 'avatar' | 'banner';
+    imageSrc: string;
+    fileName: string;
+    isObjectUrl?: boolean;
+  } | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -208,37 +216,89 @@ export default function SettingsPage() {
     }
   };
 
-  const handleAvatarUpload = async (file: File) => {
-    setError('');
-    setMessage('');
-    setUploadingAvatar(true);
-    try {
-      const uploadedUrl = await uploadImageToR2(file, 'avatars', apiFetch, {
-        maxWidth: 512,
-      });
-      setPhotoUrl(uploadedUrl);
-      setMessage('Profile photo uploaded to Cloudflare R2. Click "Save Changes" to apply.');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to upload profile photo.');
-    } finally {
-      setUploadingAvatar(false);
+  const saveMediaToProfile = async (
+    updates: { photoUrl?: string; bannerUrl?: string },
+    successMessage: string
+  ) => {
+    const res = await apiFetch('/api/auth/me', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username,
+        displayName,
+        bio,
+        skills,
+        photoUrl: updates.photoUrl !== undefined ? updates.photoUrl : photoUrl,
+        bannerUrl: updates.bannerUrl !== undefined ? updates.bannerUrl : bannerUrl,
+        websiteUrl,
+        twitterUrl,
+        githubUrl,
+        linkedinUrl,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { user?: AuthUser; error?: string };
+    if (!res.ok || !data.user) {
+      throw new Error(data.error || 'Unable to save image to profile.');
     }
+    setAuthSession(data.user);
+    setMessage(successMessage);
   };
 
-  const handleBannerUpload = async (file: File) => {
+  const openImageEditorForFile = (kind: 'avatar' | 'banner', file: File) => {
     setError('');
     setMessage('');
-    setUploadingBanner(true);
+    const objectUrl = URL.createObjectURL(file);
+    setEditorTarget({
+      kind,
+      imageSrc: objectUrl,
+      fileName: file.name || `${kind}.jpg`,
+      isObjectUrl: true,
+    });
+  };
+
+  const closeImageEditor = () => {
+    if (editorTarget?.isObjectUrl) {
+      URL.revokeObjectURL(editorTarget.imageSrc);
+    }
+    setEditorTarget(null);
+  };
+
+  const handleSaveEditedMedia = async (blob: Blob) => {
+    if (!editorTarget) return;
+    const { kind, fileName } = editorTarget;
+    setError('');
+    setMessage('');
+    if (kind === 'avatar') setUploadingAvatar(true);
+    else setUploadingBanner(true);
     try {
-      const uploadedUrl = await uploadImageToR2(file, 'banners', apiFetch, {
-        maxWidth: 1600,
+      const editedFile = new File([blob], fileName, {
+        type: blob.type || 'image/jpeg',
       });
-      setBannerUrl(uploadedUrl);
-      setMessage('Banner uploaded to Cloudflare R2. Click "Save Changes" to apply.');
+      const uploadedUrl = await uploadImageToR2(
+        editedFile,
+        kind === 'avatar' ? 'avatars' : 'banners',
+        apiFetch,
+        { maxWidth: kind === 'avatar' ? 512 : 1600 }
+      );
+      if (kind === 'avatar') {
+        setPhotoUrl(uploadedUrl);
+        await saveMediaToProfile({ photoUrl: uploadedUrl }, 'Profile photo updated.');
+      } else {
+        setBannerUrl(uploadedUrl);
+        await saveMediaToProfile({ bannerUrl: uploadedUrl }, 'Profile banner updated.');
+      }
+      closeImageEditor();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to upload banner image.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : kind === 'avatar'
+            ? 'Unable to upload profile photo.'
+            : 'Unable to upload banner image.'
+      );
     } finally {
-      setUploadingBanner(false);
+      if (kind === 'avatar') setUploadingAvatar(false);
+      else setUploadingBanner(false);
     }
   };
 
@@ -440,7 +500,8 @@ export default function SettingsPage() {
           <div className="rounded-xl bg-transparent overflow-hidden">
             <div className="h-24 w-full rounded-xl bg-stone-200/40 dark:bg-stone-800/40 overflow-hidden">
               <SafeImage
-                src={bannerUrl || user.bannerUrl || resolveMediaUrl(GENERATED_ASSETS.defaultBanner)}
+                key={bannerUrl || user.bannerUrl || 'default-banner'}
+                src={resolveMediaUrl(bannerUrl || user.bannerUrl || GENERATED_ASSETS.defaultBanner)}
                 alt={displayName || user.displayName}
                 fallbackLabel={displayName || user.displayName}
                 className="w-full h-full object-cover"
@@ -568,21 +629,45 @@ export default function SettingsPage() {
                 {uploadingBanner ? 'Uploading...' : 'Upload Banner'}
               </button>
               {bannerUrl && (
-                <button
-                  type="button"
-                  onClick={() => setBannerUrl('')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-stone-500 hover:text-stone-900 dark:hover:text-stone-100"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Default
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={uploadingBanner}
+                    onClick={() =>
+                      setEditorTarget({
+                        kind: 'banner',
+                        imageSrc: resolveMediaUrl(bannerUrl),
+                        fileName: 'banner.jpg',
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBannerUrl('');
+                      void saveMediaToProfile({ bannerUrl: '' }, 'Profile banner reset to default.').catch(
+                        (err) =>
+                          setError(err instanceof Error ? err.message : 'Unable to reset banner.')
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-stone-500 hover:text-stone-900 dark:hover:text-stone-100"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Default
+                  </button>
+                </>
               )}
             </div>
           </div>
 
           <div className="h-36 sm:h-44 rounded-xl overflow-hidden border border-stone-200 dark:border-stone-800 bg-stone-100 dark:bg-[#101216]">
             <SafeImage
-              src={bannerUrl || resolveMediaUrl(GENERATED_ASSETS.defaultBanner)}
+              key={bannerUrl || 'default-banner-preview'}
+              src={resolveMediaUrl(bannerUrl || GENERATED_ASSETS.defaultBanner)}
               alt="Profile banner preview"
               fallbackLabel="Profile banner"
               className="w-full h-full object-cover"
@@ -595,7 +680,7 @@ export default function SettingsPage() {
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
-              if (file) void handleBannerUpload(file);
+              if (file) openImageEditorForFile('banner', file);
               e.target.value = '';
             }}
           />
@@ -631,13 +716,36 @@ export default function SettingsPage() {
                 {uploadingAvatar ? 'Uploading...' : 'Change Photo'}
               </button>
               {photoUrl && (
-                <button
-                  type="button"
-                  onClick={() => setPhotoUrl('')}
-                  className="text-xs text-stone-500 dark:text-stone-400 hover:underline"
-                >
-                  Remove
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={uploadingAvatar}
+                    onClick={() =>
+                      setEditorTarget({
+                        kind: 'avatar',
+                        imageSrc: resolveMediaUrl(photoUrl),
+                        fileName: 'avatar.jpg',
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-50"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPhotoUrl('');
+                      void saveMediaToProfile({ photoUrl: '' }, 'Profile photo removed.').catch(
+                        (err) =>
+                          setError(err instanceof Error ? err.message : 'Unable to remove photo.')
+                      );
+                    }}
+                    className="text-xs text-stone-500 dark:text-stone-400 hover:underline"
+                  >
+                    Remove
+                  </button>
+                </>
               )}
             </div>
             <input
@@ -647,7 +755,7 @@ export default function SettingsPage() {
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) void handleAvatarUpload(file);
+                if (file) openImageEditorForFile('avatar', file);
                 e.target.value = '';
               }}
             />
@@ -686,7 +794,7 @@ export default function SettingsPage() {
                 })}
                 className="font-medium text-[#9a3412] dark:text-[#ea8c55] hover:underline"
               >
-                /user/{username || user.username || user.id}
+                /u/{username || user.username || user.id}
               </Link>
             </p>
           </div>
@@ -1309,6 +1417,16 @@ export default function SettingsPage() {
           </div>
         </aside>
       </div>
+
+      {editorTarget && (
+        <ImageEditorModal
+          open={Boolean(editorTarget)}
+          imageSrc={editorTarget.imageSrc}
+          hideCaption
+          onClose={closeImageEditor}
+          onSave={handleSaveEditedMedia}
+        />
+      )}
     </div>
   );
 }

@@ -434,11 +434,21 @@ export default function InlinePostComposer({
     }
 
     if (template === 'jobs') {
-      const mdHtml = markdownToHtml(jobDraft.descriptionMarkdown);
+      const descriptionSource = bodyText.trim() || jobDraft.descriptionMarkdown;
+      const contentHtml = markdownMode
+        ? markdownToHtml(descriptionSource)
+        : plainTextToParagraphHtml(descriptionSource);
       return {
         templateType: 'jobs',
-        templateData: { job: jobDraft },
-        contentHtml: mdHtml || plainTextToParagraphHtml(jobDraft.subtitle || jobDraft.jobTitle),
+        templateData: {
+          job: {
+            ...jobDraft,
+            descriptionMarkdown: descriptionSource,
+          },
+        },
+        contentHtml:
+          contentHtml ||
+          plainTextToParagraphHtml(jobDraft.subtitle || jobDraft.jobTitle),
         title: jobDraft.jobTitle.trim(),
         subtitle: jobDraft.subtitle?.trim() || jobDraft.company?.trim() || '',
       };
@@ -884,13 +894,15 @@ export default function InlinePostComposer({
     const rawLooksLikeHtml =
       /<[a-z][\s\S]*>/i.test(rawContent) && !looksLikeMarkdown(rawContent);
     setBodyText(
-      isMarkdownPost
-        ? rawContent && !rawLooksLikeHtml
-          ? rawContent
-          : hasHtmlContent
-            ? htmlToMarkdown(editPost.contentHtml || rawContent)
-            : htmlToEditableText(editPost.contentHtml || '')
-        : htmlToEditableText(editPost.contentHtml || '')
+      nextTemplate === 'jobs' && td.job?.descriptionMarkdown
+        ? td.job.descriptionMarkdown
+        : isMarkdownPost
+          ? rawContent && !rawLooksLikeHtml
+            ? rawContent
+            : hasHtmlContent
+              ? htmlToMarkdown(editPost.contentHtml || rawContent)
+              : htmlToEditableText(editPost.contentHtml || '')
+          : htmlToEditableText(editPost.contentHtml || '')
     );
     setTopicTitle(editPost.title || '');
     setTags(Array.isArray(editPost.tags) ? editPost.tags : []);
@@ -1559,10 +1571,116 @@ export default function InlinePostComposer({
             />
           )}
 
-          {/* TEMPLATE 1: POST (DEFAULT) & TEMPLATE 2: PRODUCT TEXT INPUT */}
-          {(template === 'post' || template === 'product' || template === 'course') && (
+          {/* TOP JOB INFO PANEL (when Jobs template is selected) */}
+          {template === 'jobs' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                type="text"
+                value={jobDraft.jobTitle}
+                onChange={(e) =>
+                  setJobDraft((j) => ({ ...j, jobTitle: e.target.value }))
+                }
+                placeholder="Job title * (e.g., Senior Frontend Engineer)"
+                className="sm:col-span-2 px-3 py-2 text-xs font-semibold rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
+              />
+              <input
+                type="text"
+                value={jobDraft.subtitle || ''}
+                onChange={(e) =>
+                  setJobDraft((j) => ({ ...j, subtitle: e.target.value }))
+                }
+                placeholder="Subtitle / Short role pitch"
+                className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
+              />
+              <input
+                type="text"
+                value={jobDraft.company || ''}
+                onChange={(e) =>
+                  setJobDraft((j) => ({ ...j, company: e.target.value }))
+                }
+                placeholder="Company name"
+                className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
+              />
+              <input
+                type="text"
+                value={jobDraft.location || ''}
+                onChange={(e) =>
+                  setJobDraft((j) => ({ ...j, location: e.target.value }))
+                }
+                placeholder="Location (e.g., San Francisco, CA or Worldwide)"
+                className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
+              />
+              <input
+                type="text"
+                value={jobDraft.salaryRange || ''}
+                onChange={(e) =>
+                  setJobDraft((j) => ({ ...j, salaryRange: e.target.value }))
+                }
+                placeholder="Salary range (e.g., $120k - $150k)"
+                className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
+              />
+              <Select
+                value={jobDraft.jobType || 'Full-time'}
+                onValueChange={(val) =>
+                  setJobDraft((j) => ({ ...j, jobType: val }))
+                }
+              >
+                <SelectTrigger aria-label="Job type" className="w-full h-8 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Full-time">Full-time</SelectItem>
+                  <SelectItem value="Part-time">Part-time</SelectItem>
+                  <SelectItem value="Contract">Contract</SelectItem>
+                  <SelectItem value="Freelance">Freelance</SelectItem>
+                  <SelectItem value="Internship">Internship</SelectItem>
+                </SelectContent>
+              </Select>
+              <Select
+                value={jobDraft.workMode || 'Remote'}
+                onValueChange={(val) =>
+                  setJobDraft((j) => ({ ...j, workMode: val }))
+                }
+              >
+                <SelectTrigger aria-label="Work mode" className="w-full h-8 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Remote">Remote</SelectItem>
+                  <SelectItem value="Hybrid">Hybrid</SelectItem>
+                  <SelectItem value="On-site">On-site</SelectItem>
+                </SelectContent>
+              </Select>
+              <Select
+                value={jobDraft.experienceLevel || ''}
+                onValueChange={(val) =>
+                  setJobDraft((j) => ({ ...j, experienceLevel: val }))
+                }
+              >
+                <SelectTrigger aria-label="Experience level" className="sm:col-span-2 w-full h-8 text-xs">
+                  <SelectValue placeholder="Experience level (e.g., Mid-Senior)" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Entry-level">Entry-level</SelectItem>
+                  <SelectItem value="Junior">Junior</SelectItem>
+                  <SelectItem value="Mid-level">Mid-level</SelectItem>
+                  <SelectItem value="Mid-Senior">Mid-Senior</SelectItem>
+                  <SelectItem value="Senior">Senior</SelectItem>
+                  <SelectItem value="Lead / Staff">Lead / Staff</SelectItem>
+                  <SelectItem value="Principal">Principal</SelectItem>
+                  <SelectItem value="Director / Executive">Director / Executive</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
+          {/* TEMPLATE 1: POST (DEFAULT), PRODUCT, COURSE & JOBS INLINE CONTENT BOX */}
+          {(template === 'post' ||
+            template === 'product' ||
+            template === 'course' ||
+            template === 'jobs') && (
             <div className="relative">
-              {template === 'post' && markdownMode ? (
+              {(template === 'post' || template === 'jobs') && markdownMode ? (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55]">
@@ -1637,18 +1755,34 @@ export default function InlinePostComposer({
                     value={bodyText}
                     onChange={(e) => handleBodyTextChange(e.target.value)}
                     onPaste={(e) => {
-                      if (template !== 'post' || markdownMode) return;
+                      if ((template !== 'post' && template !== 'jobs') || markdownMode) return;
                       const pasted = e.clipboardData?.getData('text/plain') || '';
                       if (looksLikeMarkdown(pasted)) {
+                        e.preventDefault();
+                        const el = e.currentTarget;
+                        const start = el.selectionStart ?? bodyText.length;
+                        const end = el.selectionEnd ?? bodyText.length;
+                        const nextValue =
+                          bodyText.slice(0, start) + pasted + bodyText.slice(end);
+                        setBodyText(nextValue);
                         setMarkdownMode(true);
                         setMarkdownPreview(false);
+                        setTimeout(() => {
+                          if (textareaRef.current) {
+                            textareaRef.current.focus();
+                            const caret = start + pasted.length;
+                            textareaRef.current.setSelectionRange(caret, caret);
+                          }
+                        }, 10);
                       }
                     }}
                     rows={1}
                     placeholder={
                       template === 'product'
                         ? 'Write about your products...'
-                        : `What's on your mind, ${firstName}?`
+                        : template === 'jobs'
+                          ? 'Write job description, responsibilities, and requirements...'
+                          : `What's on your mind, ${firstName}?`
                     }
                     className="absolute inset-0 z-10 w-full h-full px-0 py-0 text-base leading-6 border-0 bg-transparent text-transparent caret-stone-950 dark:caret-white selection:bg-[#9a3412]/20 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-0 resize-none overflow-hidden"
                   />
@@ -2877,221 +3011,6 @@ export default function InlinePostComposer({
                   >
                     <Plus className="w-3 h-3" />
                     <span>Tags</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* TEMPLATE 5: JOBS */}
-          {template === 'jobs' && (
-            <div className="space-y-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-[#101216] p-3.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <input
-                  type="text"
-                  value={jobDraft.jobTitle}
-                  onChange={(e) =>
-                    setJobDraft((j) => ({ ...j, jobTitle: e.target.value }))
-                  }
-                  placeholder="Job title * (e.g., Senior Frontend Engineer)"
-                  className="px-3 py-2 text-xs font-semibold rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
-                />
-                <input
-                  type="text"
-                  value={jobDraft.subtitle || ''}
-                  onChange={(e) =>
-                    setJobDraft((j) => ({ ...j, subtitle: e.target.value }))
-                  }
-                  placeholder="Subtitle / Short role pitch"
-                  className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
-                />
-                <input
-                  type="text"
-                  value={jobDraft.company || ''}
-                  onChange={(e) =>
-                    setJobDraft((j) => ({ ...j, company: e.target.value }))
-                  }
-                  placeholder="Company name"
-                  className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
-                />
-                <input
-                  type="text"
-                  value={jobDraft.location || ''}
-                  onChange={(e) =>
-                    setJobDraft((j) => ({ ...j, location: e.target.value }))
-                  }
-                  placeholder="Location (e.g., San Francisco, CA or Worldwide)"
-                  className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
-                />
-                <Select
-                  value={jobDraft.jobType || 'Full-time'}
-                  onValueChange={(val) =>
-                    setJobDraft((j) => ({ ...j, jobType: val }))
-                  }
-                >
-                  <SelectTrigger aria-label="Job type" className="w-full h-8 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Full-time">Full-time</SelectItem>
-                    <SelectItem value="Part-time">Part-time</SelectItem>
-                    <SelectItem value="Contract">Contract</SelectItem>
-                    <SelectItem value="Freelance">Freelance</SelectItem>
-                    <SelectItem value="Internship">Internship</SelectItem>
-                  </SelectContent>
-                </Select>
-                <Select
-                  value={jobDraft.workMode || 'Remote'}
-                  onValueChange={(val) =>
-                    setJobDraft((j) => ({ ...j, workMode: val }))
-                  }
-                >
-                  <SelectTrigger aria-label="Work mode" className="w-full h-8 text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Remote">Remote</SelectItem>
-                    <SelectItem value="Hybrid">Hybrid</SelectItem>
-                    <SelectItem value="On-site">On-site</SelectItem>
-                  </SelectContent>
-                </Select>
-                <input
-                  type="text"
-                  value={jobDraft.salaryRange || ''}
-                  onChange={(e) =>
-                    setJobDraft((j) => ({ ...j, salaryRange: e.target.value }))
-                  }
-                  placeholder="Salary range (e.g., $120k - $150k)"
-                  className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
-                />
-                <input
-                  type="text"
-                  value={jobDraft.experienceLevel || ''}
-                  onChange={(e) =>
-                    setJobDraft((j) => ({ ...j, experienceLevel: e.target.value }))
-                  }
-                  placeholder="Experience level (e.g., Mid-Senior)"
-                  className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
-                />
-                <input
-                  type="url"
-                  value={jobDraft.applyUrl || ''}
-                  onChange={(e) =>
-                    setJobDraft((j) => ({ ...j, applyUrl: e.target.value }))
-                  }
-                  placeholder="Apply URL (https://...)"
-                  className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
-                />
-                <input
-                  type="email"
-                  value={jobDraft.applyEmail || ''}
-                  onChange={(e) =>
-                    setJobDraft((j) => ({ ...j, applyEmail: e.target.value }))
-                  }
-                  placeholder="Or Apply Email (jobs@company.com)"
-                  className="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-stone-700 dark:text-stone-300">
-                    Job Description (Markdown)
-                  </label>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setJobPreviewMd(false)}
-                      className={`px-2 py-0.5 text-[11px] font-semibold rounded ${
-                        !jobPreviewMd
-                          ? 'bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55]'
-                          : 'text-stone-500'
-                      }`}
-                    >
-                      Write
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setJobPreviewMd(true)}
-                      className={`px-2 py-0.5 text-[11px] font-semibold rounded ${
-                        jobPreviewMd
-                          ? 'bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55]'
-                          : 'text-stone-500'
-                      }`}
-                    >
-                      Preview
-                    </button>
-                  </div>
-                </div>
-                {jobPreviewMd ? (
-                  <div
-                    className="prose prose-sm dark:prose-invert max-w-none min-h-28 p-3 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
-                    dangerouslySetInnerHTML={{
-                      __html:
-                        markdownToHtml(jobDraft.descriptionMarkdown) ||
-                        '<p>Add markdown job details...</p>',
-                    }}
-                  />
-                ) : (
-                  <textarea
-                    rows={5}
-                    value={jobDraft.descriptionMarkdown}
-                    onChange={(e) =>
-                      setJobDraft((j) => ({ ...j, descriptionMarkdown: e.target.value }))
-                    }
-                    placeholder="## Responsibilities&#10;- Build scalable features...&#10;&#10;## Requirements&#10;- 3+ years experience..."
-                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922]"
-                  />
-                )}
-              </div>
-
-              {/* + Tags for Jobs */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                {tags.map((t) => (
-                  <span
-                    key={t}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-700 text-xs"
-                  >
-                    #{t}
-                    <button
-                      type="button"
-                      onClick={() => setTags((prev) => prev.filter((x) => x !== t))}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-                {tagInputOpen ? (
-                  <div className="inline-flex items-center gap-1">
-                    <input
-                      type="text"
-                      value={tagInput}
-                      onChange={(e) => setTagInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleAddTag();
-                        }
-                      }}
-                      placeholder="Add skill/tag"
-                      className="w-28 px-2 py-0.5 text-xs rounded-md border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#161922]"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddTag}
-                      className="text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55]"
-                    >
-                      Add
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setTagInputOpen(true)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922] text-xs font-semibold text-stone-600 dark:text-stone-300"
-                  >
-                    <Tag className="w-3 h-3" />
-                    <span>+ Tags</span>
                   </button>
                 )}
               </div>

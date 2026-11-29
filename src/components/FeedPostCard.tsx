@@ -5,22 +5,34 @@ import {
   CalendarClock,
   Check,
   Edit3,
+  ExternalLink,
   Heart,
   Loader2,
   Lock,
   MessageSquare,
+  MoreHorizontal,
   Repeat2,
   Trash2,
   UserCheck,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import Link from 'next/link';
+import { useState } from 'react';
+import JobApplicationDialog from '@/components/JobApplicationDialog';
 import PostTemplateRenderer, {
   hasRenderableTemplateContent,
 } from '@/components/PostTemplateRenderer';
 import SafeImage from '@/components/SafeImage';
 import SharePostMenu from '@/components/SharePostMenu';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { getPostPath, getUserProfilePath, normalizePostType } from '@/lib/sanitize';
 import type { BlogPost, PollVoteSummary } from '@/lib/types';
 
@@ -161,6 +173,9 @@ export default function FeedPostCard({
   onPollVoted,
 }: FeedPostCardProps) {
   const isOwnPost = viewerId === post.authorId;
+  const [applicantsOpen, setApplicantsOpen] = useState(false);
+  const [expandedContent, setExpandedContent] = useState(false);
+
   const postUrl = getPostPath(post);
   const embedded = post.repostOfId && post.repostedPost ? post.repostedPost : null;
   const embeddedUrl = embedded
@@ -301,42 +316,61 @@ export default function FeedPostCard({
             <span>{post.authorFollowedByMe ? 'Following' : 'Follow'}</span>
           </Button>
         ) : (
-          (onEdit || editHref || onDelete) && (
-            <div className="flex items-center gap-1.5 shrink-0">
-              {onEdit ? (
+          (onEdit || editHref || onDelete || postType === 'job') && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
                 <Button
                   type="button"
-                  variant="outline"
-                  size="xs"
-                  className="h-8 px-2.5"
-                  onClick={() => onEdit(post)}
-                >
-                  <Edit3 className="w-3.5 h-3.5" />
-                  <span>Edit</span>
-                </Button>
-              ) : (
-                editHref && (
-                  <Button asChild variant="outline" size="xs" className="h-8 px-2.5">
-                    <Link href={editHref}>
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>Edit</span>
-                    </Link>
-                  </Button>
-                )
-              )}
-              {onDelete && (
-                <Button
-                  type="button"
-                  variant="outline"
+                  variant="ghost"
                   size="icon-sm"
-                  onClick={() => onDelete(post)}
-                  aria-label={`Delete ${post.title || 'post'}`}
-                  className="text-stone-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+                  aria-label="Post options"
+                  className="text-stone-500 hover:text-stone-950 dark:text-stone-400 dark:hover:text-stone-50 shrink-0"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <MoreHorizontal className="w-4 h-4" />
                 </Button>
-              )}
-            </div>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                {onEdit ? (
+                  <DropdownMenuItem onClick={() => onEdit(post)}>
+                    <Edit3 className="w-3.5 h-3.5 mr-2" />
+                    <span>Edit</span>
+                  </DropdownMenuItem>
+                ) : (
+                  editHref && (
+                    <DropdownMenuItem asChild>
+                      <Link href={editHref}>
+                        <Edit3 className="w-3.5 h-3.5 mr-2" />
+                        <span>Edit</span>
+                      </Link>
+                    </DropdownMenuItem>
+                  )
+                )}
+                {postType === 'job' && (
+                  <DropdownMenuItem onClick={() => setApplicantsOpen(true)}>
+                    <Users className="w-3.5 h-3.5 mr-2" />
+                    <span>Applications</span>
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem asChild>
+                  <Link href={postUrl}>
+                    <ExternalLink className="w-3.5 h-3.5 mr-2" />
+                    <span>View Post</span>
+                  </Link>
+                </DropdownMenuItem>
+                {onDelete && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onClick={() => onDelete(post)}
+                      className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 mr-2" />
+                      <span>Delete</span>
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )
         )}
       </div>
@@ -450,12 +484,13 @@ export default function FeedPostCard({
         <>
           {/* Standard Post Text / Titled Card Header & Tags */}
           {(() => {
+            const isJobTemplatePost = postType === 'job' && showOuterTemplate;
             const isTitledPost =
-              postType === 'article' ||
-              postType === 'course' ||
-              postType === 'job';
-            const trimmedTitle = post.title.trim();
-            const rawSummary = (post.subtitle || post.excerpt || '').trim();
+              postType === 'article' || postType === 'course';
+            const trimmedTitle = isJobTemplatePost ? '' : post.title.trim();
+            const rawSummary = isJobTemplatePost
+              ? ''
+              : (post.subtitle || post.excerpt || '').trim();
             const summary =
               trimmedTitle && rawSummary.toLowerCase() === trimmedTitle.toLowerCase()
                 ? ''
@@ -470,14 +505,15 @@ export default function FeedPostCard({
                     post.contentHtml
                   )
               );
-            const normalBodyText = isTitledPost
-              ? ''
-              : (
-                  post.excerpt ||
-                  post.subtitle ||
-                  trimmedTitle ||
-                  stripHtmlToPlainCardText(post.contentHtml || '')
-                ).trim();
+            const normalBodyText =
+              isTitledPost || isJobTemplatePost
+                ? ''
+                : (
+                    post.excerpt ||
+                    post.subtitle ||
+                    trimmedTitle ||
+                    stripHtmlToPlainCardText(post.contentHtml || '')
+                  ).trim();
             const visibleBodySource = isTitledPost
               ? `${trimmedTitle} ${summary}`
               : hasRichHtml
@@ -523,25 +559,45 @@ export default function FeedPostCard({
                 ) : hasRichHtml ? (
                   <div className="space-y-1.5">
                     <div
-                      className="editorial-prose editorial-prose-compact max-h-72 overflow-hidden"
+                      className={`editorial-prose editorial-prose-compact ${
+                        expandedContent ? '' : 'max-h-72 overflow-hidden'
+                      }`}
                       dangerouslySetInnerHTML={{
                         __html: highlightHashtagsInHtml(post.contentHtml || ''),
                       }}
                     />
-                    <Link
-                      href={postUrl}
-                      className="inline-block text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55] hover:underline"
-                    >
-                      Read post
-                    </Link>
+                    {(stripHtmlToPlainCardText(post.contentHtml || '').length > 260 ||
+                      (post.contentHtml || '').length > 420) && (
+                      <button
+                        type="button"
+                        onClick={() => setExpandedContent((prev) => !prev)}
+                        className="inline-block text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55] hover:underline"
+                      >
+                        {expandedContent ? 'Show less' : 'Read more'}
+                      </button>
+                    )}
                   </div>
                 ) : (
                   normalBodyText && (
-                    <Link href={postUrl} className="block group">
-                      <p className="text-[15px] font-normal text-stone-800 dark:text-stone-200 leading-relaxed line-clamp-4 group-hover:text-stone-950 dark:group-hover:text-white transition-colors">
+                    <div className="space-y-1.5">
+                      <p
+                        className={`text-[15px] font-normal text-stone-800 dark:text-stone-200 leading-relaxed ${
+                          expandedContent ? 'whitespace-pre-wrap' : 'line-clamp-4'
+                        }`}
+                      >
                         {renderTextWithBoldHashtags(normalBodyText)}
                       </p>
-                    </Link>
+                      {(normalBodyText.length > 220 ||
+                        normalBodyText.split('\n').length > 4) && (
+                        <button
+                          type="button"
+                          onClick={() => setExpandedContent((prev) => !prev)}
+                          className="inline-block text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55] hover:underline"
+                        >
+                          {expandedContent ? 'Show less' : 'Read more'}
+                        </button>
+                      )}
+                    </div>
                   )
                 )}
                 {hasMetaChips && (
@@ -595,6 +651,7 @@ export default function FeedPostCard({
               templateData={post.templateData}
               courseLessons={post.courseLessons}
               pollResults={post.pollResults ?? null}
+              isAuthor={isOwnPost}
               onPollVoted={(nextSummary) => onPollVoted?.(post.id, nextSummary)}
             />
           )}
@@ -615,30 +672,15 @@ export default function FeedPostCard({
         </>
       )}
 
-      {/* Counts Summary Strip */}
-      <div className="px-5 py-2 flex items-center justify-between text-xs text-stone-500 dark:text-stone-400 tabular-nums border-t border-stone-100 dark:border-stone-800/70">
-        <div className="flex items-center gap-2.5 sm:gap-3">
-          <span>{post.likesCount.toLocaleString()} likes</span>
-          <span aria-hidden="true">·</span>
-          <span>{post.commentsCount.toLocaleString()} comments</span>
-          {post.repostsCount > 0 && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span>{post.repostsCount.toLocaleString()} reposts</span>
-            </>
-          )}
-        </div>
-        <span>{post.viewsCount.toLocaleString()} views</span>
-      </div>
-
-      {/* Action Bar: Mobile = Icon-only, Desktop (sm+) = Icon + Label */}
+      {/* Action Bar: Icons and counts only */}
       <div className="px-2 sm:px-3 py-1.5 border-t border-stone-200/80 dark:border-stone-800 flex items-center justify-between gap-1">
         <button
           type="button"
           disabled={busyLike}
           onClick={() => onToggleLike(post)}
           aria-label={post.likedByMe ? 'Unlike post' : 'Like post'}
-          className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium transition-colors disabled:opacity-75 ${
+          title={post.likedByMe ? 'Unlike' : 'Like'}
+          className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium tabular-nums transition-colors disabled:opacity-75 ${
             post.likedByMe
               ? 'text-[#9a3412] dark:text-[#ea8c55] bg-[#9a3412]/10 dark:bg-[#ea8c55]/15'
               : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
@@ -649,16 +691,17 @@ export default function FeedPostCard({
           ) : (
             <Heart className={`w-4 h-4 ${post.likedByMe ? 'fill-current' : ''}`} />
           )}
-          <span className="hidden sm:inline">Like</span>
+          <span>{post.likesCount.toLocaleString()}</span>
         </button>
 
         <Link
           href={getPostPath(post, 'discussion')}
           aria-label="Comments"
-          className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+          title="Comments"
+          className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium tabular-nums text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
         >
           <MessageSquare className="w-4 h-4" />
-          <span className="hidden sm:inline">Comment</span>
+          <span>{post.commentsCount.toLocaleString()}</span>
         </Link>
 
         {viewerId !== post.authorId &&
@@ -668,16 +711,14 @@ export default function FeedPostCard({
               onClick={() => onOpenRepost(post)}
               aria-label={post.repostedByMe ? 'Manage repost' : 'Repost to feed'}
               title={post.repostedByMe ? 'Manage or remove repost' : 'Share to your feed'}
-              className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+              className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium tabular-nums transition-colors ${
                 post.repostedByMe
                   ? 'text-[#9a3412] dark:text-[#ea8c55] bg-[#9a3412]/10 dark:bg-[#ea8c55]/15'
                   : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
               }`}
             >
               <Repeat2 className="w-4 h-4" />
-              <span className="hidden sm:inline">
-                {post.repostedByMe ? 'Reposted' : 'Repost'}
-              </span>
+              <span>{post.repostsCount.toLocaleString()}</span>
             </button>
           )}
 
@@ -686,6 +727,7 @@ export default function FeedPostCard({
           disabled={busySave}
           onClick={() => onToggleSave(post)}
           aria-label={post.savedByMe ? 'Remove from saved' : 'Save post'}
+          title={post.savedByMe ? 'Saved' : 'Save'}
           className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium transition-colors disabled:opacity-75 ${
             post.savedByMe
               ? 'text-[#9a3412] dark:text-[#ea8c55] bg-[#9a3412]/10 dark:bg-[#ea8c55]/15'
@@ -697,9 +739,6 @@ export default function FeedPostCard({
           ) : (
             <Bookmark className={`w-4 h-4 ${post.savedByMe ? 'fill-current' : ''}`} />
           )}
-          <span className="hidden sm:inline">
-            {post.savedByMe ? 'Saved' : 'Save'}
-          </span>
         </button>
 
         <div className="flex-1 flex items-center justify-center">
@@ -708,9 +747,21 @@ export default function FeedPostCard({
             postSlug={embedded ? embedded.slug : post.slug}
             title={(embedded ? embedded.title : post.title) || 'Post'}
             compact
+            iconOnly
           />
         </div>
       </div>
+
+      {postType === 'job' && (
+        <JobApplicationDialog
+          open={applicantsOpen}
+          postId={post.id}
+          jobTitle={post.templateData?.job?.jobTitle || post.title || 'Job Opening'}
+          company={post.templateData?.job?.company}
+          isAuthor={isOwnPost}
+          onClose={() => setApplicantsOpen(false)}
+        />
+      )}
     </article>
   );
 }

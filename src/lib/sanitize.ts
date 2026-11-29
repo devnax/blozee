@@ -146,7 +146,7 @@ export async function uploadImageToR2(
     error?: string;
   };
   if (!res.ok || !data.url) {
-    throw new Error(data.error || 'Unable to upload image to Cloudflare R2.');
+    throw new Error(data.error || 'Unable to upload image.');
   }
 
   return data.url;
@@ -310,9 +310,9 @@ export function getUserProfilePath(user: {
 }): string {
   const handle = normalizeUsername(user.username);
   if (handle && !/^\d+$/.test(handle)) {
-    return `/user/${encodeURIComponent(handle)}`;
+    return `/u/${encodeURIComponent(handle)}`;
   }
-  return `/user/${user.id}`;
+  return `/u/${user.id}`;
 }
 
 export function formatRelativeTime(isoDate: string): string {

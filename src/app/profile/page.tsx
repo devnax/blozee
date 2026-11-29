@@ -562,7 +562,7 @@ function ProfileContent() {
           </div>
 
           {/* Top Inline Toggle Share Post Box */}
-          <div ref={composerRef}>
+          <div ref={composerRef} className="lg:!mt-0">
             <InlinePostComposer
               mode="feed"
               expandTrigger={composerExpandTrigger}
