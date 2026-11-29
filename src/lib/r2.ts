@@ -143,24 +143,9 @@ function resolveConfinedLocalPath(safeKey: string): string | null {
 
 export interface R2ConfigSummary {
   configured: boolean;
-  mode: 'binding' | 's3' | 'none';
+  mode: 's3' | 'none';
   publicBaseUrl: string | null;
   missingVars: string[];
-}
-
-interface CloudflareR2BucketBinding {
-  put: (
-    key: string,
-    value: ArrayBuffer | Uint8Array,
-    options?: { httpMetadata?: { contentType?: string; cacheControl?: string } }
-  ) => Promise<unknown>;
-  get: (key: string) => Promise<{
-    arrayBuffer: () => Promise<ArrayBuffer>;
-    httpMetadata?: { contentType?: string };
-    httpEtag?: string;
-  } | null>;
-  head?: (key: string) => Promise<unknown | null>;
-  delete: (key: string) => Promise<void>;
 }
 
 interface S3R2Credentials {
@@ -227,29 +212,6 @@ export function detectImageContentType(
   return null;
 }
 
-function getWorkerR2Binding(): CloudflareR2BucketBinding | null {
-  try {
-    const cfSymbol = Symbol.for('__cloudflare-context__');
-    const globalObj = globalThis as unknown as Record<
-      symbol,
-      { env?: Record<string, unknown> } | undefined
-    >;
-    const binding = globalObj[cfSymbol]?.env?.R2_BUCKET as
-      | Partial<CloudflareR2BucketBinding>
-      | undefined;
-    if (
-      binding &&
-      typeof binding.put === 'function' &&
-      typeof binding.get === 'function'
-    ) {
-      return binding as CloudflareR2BucketBinding;
-    }
-  } catch {
-    // Not running inside a Cloudflare Worker context with R2_BUCKET binding
-  }
-  return null;
-}
-
 function getS3Credentials(): { creds: S3R2Credentials | null; missingVars: string[] } {
   const accountId = process.env.R2_ACCOUNT_ID?.trim() || '';
   const accessKeyId = process.env.R2_ACCESS_KEY_ID?.trim() || '';
@@ -292,18 +254,9 @@ export function resolveR2PublicBaseUrl(): string | null {
 }
 
 export function getR2ConfigStatus(): R2ConfigSummary {
-  const binding = getWorkerR2Binding();
   const { creds, missingVars } = getS3Credentials();
   const publicBaseUrl = resolveR2PublicBaseUrl();
 
-  if (binding) {
-    return {
-      configured: true,
-      mode: 'binding',
-      publicBaseUrl,
-      missingVars: [],
-    };
-  }
   if (creds) {
     return {
       configured: true,
@@ -456,25 +409,12 @@ export async function uploadImageToR2Bucket(input: {
   bytes: Uint8Array;
   contentType: string;
   ext: string;
-}): Promise<{ key: string; url: string; mode: 'binding' | 's3' | 'local' }> {
+}): Promise<{ key: string; url: string; mode: 's3' | 'local' }> {
   const randomSuffix = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
   const key = `${input.folder}/${input.userId}-${Date.now()}-${randomSuffix}.${input.ext}`;
   const cacheControl = 'public, max-age=31536000, immutable';
   const publicBase = resolveR2PublicBaseUrl();
   const resolvedUrl = publicBase ? `${publicBase}/${key}` : `/api/media/${key}`;
-
-  const binding = getWorkerR2Binding();
-  if (binding) {
-    const copy = new Uint8Array(input.bytes.byteLength);
-    copy.set(input.bytes);
-    await binding.put(key, copy.buffer, {
-      httpMetadata: {
-        contentType: input.contentType,
-        cacheControl,
-      },
-    });
-    return { key, url: resolvedUrl, mode: 'binding' };
-  }
 
   const { creds } = getS3Credentials();
   if (creds) {
@@ -525,19 +465,6 @@ export async function getImageFromR2Bucket(key: string): Promise<{
   contentType: string;
   etag?: string;
 } | null> {
-  const binding = getWorkerR2Binding();
-  if (binding) {
-    const obj = await binding.get(key);
-    if (!obj) return null;
-    const body = await obj.arrayBuffer();
-    const detected = detectImageContentType(new Uint8Array(body));
-    return {
-      body,
-      contentType: detected?.contentType || obj.httpMetadata?.contentType || inferContentTypeFromKey(key),
-      etag: obj.httpEtag,
-    };
-  }
-
   const { creds } = getS3Credentials();
   if (creds) {
     const res = await signAndFetchR2({
@@ -584,16 +511,6 @@ export function resolveR2ObjectUrl(key: string): string {
 }
 
 export async function headObjectInR2Bucket(key: string): Promise<boolean> {
-  const binding = getWorkerR2Binding();
-  if (binding) {
-    if (typeof binding.head === 'function') {
-      const meta = await binding.head(key);
-      return Boolean(meta);
-    }
-    const obj = await binding.get(key);
-    return Boolean(obj);
-  }
-
   const { creds } = getS3Credentials();
   if (!creds) return false;
 
@@ -606,20 +523,70 @@ export async function headObjectInR2Bucket(key: string): Promise<boolean> {
 }
 
 export async function deleteObjectFromR2Bucket(key: string): Promise<void> {
-  const binding = getWorkerR2Binding();
-  if (binding) {
-    await binding.delete(key);
-    return;
+  const { creds } = getS3Credentials();
+  if (creds) {
+    await signAndFetchR2({
+      creds,
+      method: 'DELETE',
+      key,
+    });
   }
 
-  const { creds } = getS3Credentials();
-  if (!creds) return;
+  // Also remove local fallback file if present
+  const localPath = resolveConfinedLocalPath(key);
+  if (localPath) {
+    await fs.unlink(localPath).catch(() => {});
+  }
+}
 
-  await signAndFetchR2({
-    creds,
-    method: 'DELETE',
-    key,
-  });
+export function extractManagedMediaKey(rawUrl: string): string | null {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return null;
+
+  let key: string | null = null;
+  if (trimmed.startsWith('/api/media/')) {
+    key = trimmed.slice('/api/media/'.length);
+  } else {
+    const publicBase = resolveR2PublicBaseUrl();
+    if (publicBase && trimmed.startsWith(`${publicBase}/`)) {
+      key = trimmed.slice(publicBase.length + 1);
+    } else {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.pathname.startsWith('/api/media/')) {
+          key = parsed.pathname.slice('/api/media/'.length);
+        }
+      } catch {
+        // Not an absolute URL
+      }
+    }
+  }
+
+  if (!key) return null;
+  const cleanKey = key.split('?')[0].split('#')[0].replace(/^\/+/, '');
+  if (!cleanKey || cleanKey.includes('..')) return null;
+  const firstSegment = cleanKey.split('/')[0] as MediaFolder;
+  if (!ALLOWED_MEDIA_FOLDERS.has(firstSegment)) return null;
+  return cleanKey;
+}
+
+export async function deleteManagedMediaByUrl(
+  rawUrl: string,
+  ownerUserId?: number
+): Promise<boolean> {
+  const key = extractManagedMediaKey(rawUrl);
+  if (!key) return false;
+  if (ownerUserId !== undefined) {
+    const filePart = key.split('/').slice(1).join('/');
+    const ownsKey =
+      key.includes(`/u${ownerUserId}/`) ||
+      filePart.startsWith(`${ownerUserId}-`);
+    if (!ownsKey) {
+      return false;
+    }
+  }
+  await deleteObjectFromR2Bucket(key);
+  return true;
 }
 
 export async function putDeterministicObjectToR2(input: {
@@ -636,19 +603,6 @@ export async function putDeterministicObjectToR2(input: {
     if (exists) {
       return { key: input.key, url: resolvedUrl, uploaded: false };
     }
-  }
-
-  const binding = getWorkerR2Binding();
-  if (binding) {
-    const copy = new Uint8Array(input.bytes.byteLength);
-    copy.set(input.bytes);
-    await binding.put(input.key, copy.buffer, {
-      httpMetadata: {
-        contentType: input.contentType,
-        cacheControl,
-      },
-    });
-    return { key: input.key, url: resolvedUrl, uploaded: true };
   }
 
   const { creds, missingVars } = getS3Credentials();

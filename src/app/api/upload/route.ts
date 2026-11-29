@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { assertCsrfProtection, getAuthUserFromRequest } from '@/lib/auth';
 import {
+  deleteManagedMediaByUrl,
   detectUploadMediaType,
   getR2ConfigStatus,
   isValidMediaFolder,
@@ -108,5 +109,43 @@ export async function POST(request: NextRequest) {
       { error: 'Unable to upload file.' },
       { status: 500 }
     );
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  if (!assertCsrfProtection(request)) {
+    return NextResponse.json({ error: 'Invalid request origin.' }, { status: 403 });
+  }
+
+  const user = await getAuthUserFromRequest(request);
+  if (!user) {
+    return NextResponse.json({ error: 'Sign in required.' }, { status: 401 });
+  }
+
+  try {
+    const body = (await request.json().catch(() => ({}))) as {
+      url?: string;
+      urls?: string[];
+    };
+    const targets = Array.from(
+      new Set([
+        ...(typeof body.url === 'string' ? [body.url] : []),
+        ...(Array.isArray(body.urls) ? body.urls.filter((u): u is string => typeof u === 'string') : []),
+      ])
+    ).slice(0, 30);
+
+    let deleted = 0;
+    for (const targetUrl of targets) {
+      const ok = await deleteManagedMediaByUrl(
+        targetUrl,
+        user.isAdmin ? undefined : user.id
+      ).catch(() => false);
+      if (ok) deleted++;
+    }
+
+    return NextResponse.json({ deleted });
+  } catch (error) {
+    console.error('DELETE /api/upload failed:', error);
+    return NextResponse.json({ error: 'Unable to delete file.' }, { status: 500 });
   }
 }

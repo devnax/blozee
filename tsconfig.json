@@ -41,7 +41,6 @@
   ],
   "exclude": [
     ".next",
-    ".open-next",
     "dist",
     "node_modules",
     "vite.config.ts"

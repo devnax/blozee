@@ -7,50 +7,12 @@ declare global {
   var _postgresDb: NodePgDatabase<typeof schema> | undefined;
 }
 
-interface HyperdriveBindingLike {
-  connectionString?: string;
-}
-
-interface CloudflareContextLike {
-  env?: Record<string, unknown> & {
-    HYPERDRIVE?: HyperdriveBindingLike;
-  };
-}
-
-const cfPools = new WeakMap<object, NodePgDatabase<typeof schema>>();
-
-function getCloudflareContext(): CloudflareContextLike | undefined {
-  return (globalThis as Record<symbol, unknown>)[
-    Symbol.for('__cloudflare-context__')
-  ] as CloudflareContextLike | undefined;
-}
-
 function getEnvValue(key: string): string | undefined {
-  const cfEnv = getCloudflareContext()?.env;
-  const cfVal = cfEnv?.[key];
-  if (typeof cfVal === 'string' && cfVal.length > 0) {
-    return cfVal;
-  }
   const nodeVal = process.env[key];
   return nodeVal && nodeVal.length > 0 ? nodeVal : undefined;
 }
 
-function getHyperdriveConnectionString(): string | undefined {
-  const cfEnv = getCloudflareContext()?.env;
-  const conn = cfEnv?.HYPERDRIVE?.connectionString;
-  return typeof conn === 'string' && conn.length > 0 ? conn : undefined;
-}
-
 function buildPoolConfig(maxConnections: number): PoolConfig {
-  const hyperdriveUrl = getHyperdriveConnectionString();
-  if (hyperdriveUrl) {
-    return {
-      connectionString: hyperdriveUrl,
-      max: maxConnections,
-      connectionTimeoutMillis: 15000,
-    };
-  }
-
   const databaseUrl = getEnvValue('DATABASE_URL');
 
   if (databaseUrl) {
@@ -91,7 +53,7 @@ function buildPoolConfig(maxConnections: number): PoolConfig {
 
 export const createPool = () => {
   if (!global._postgresPool) {
-    global._postgresPool = new Pool(buildPoolConfig(10));
+    global._postgresPool = new Pool(buildPoolConfig(20));
     global._postgresPool.on('error', (err) => {
       console.error('Unexpected error on idle SQL pool client:', err);
     });
@@ -100,25 +62,6 @@ export const createPool = () => {
 };
 
 function getDb(): NodePgDatabase<typeof schema> {
-  const cfCtx = getCloudflareContext();
-  if (cfCtx && typeof cfCtx === 'object') {
-    const existing = cfPools.get(cfCtx);
-    if (existing) {
-      return existing;
-    }
-    const usingHyperdrive = Boolean(getHyperdriveConnectionString());
-    const reqPool = new Pool({
-      ...buildPoolConfig(usingHyperdrive ? 5 : 4),
-      idleTimeoutMillis: 50,
-    });
-    reqPool.on('error', (err) => {
-      console.error('Unexpected error on Worker SQL pool client:', err);
-    });
-    const reqDb = drizzle(reqPool, { schema });
-    cfPools.set(cfCtx, reqDb);
-    return reqDb;
-  }
-
   if (!global._postgresDb) {
     global._postgresDb = drizzle(createPool(), { schema });
   }

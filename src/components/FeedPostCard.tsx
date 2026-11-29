@@ -21,7 +21,7 @@ import PostTemplateRenderer, {
 import SafeImage from '@/components/SafeImage';
 import SharePostMenu from '@/components/SharePostMenu';
 import { Button } from '@/components/ui/button';
-import { getPostPath, getUserProfilePath } from '@/lib/sanitize';
+import { getPostPath, getUserProfilePath, normalizePostType } from '@/lib/sanitize';
 import type { BlogPost, PollVoteSummary } from '@/lib/types';
 
 function formatRelativeOrShortDate(iso: string) {
@@ -119,21 +119,24 @@ export default function FeedPostCard({
     ? getPostPath({ id: embedded.id, slug: embedded.slug })
     : postUrl;
 
+  const postType = normalizePostType(post.type, post.templateType);
+
   const showOuterTemplate =
     !embedded &&
     hasRenderableTemplateContent(
       post.templateType,
       post.templateData,
-      post.courseLessons
+      post.courseLessons,
+      postType
     );
   const hasInlineMedia = (post.templateData?.media?.length ?? 0) > 0;
   const showOuterCover =
     !embedded &&
     Boolean(post.coverImage) &&
     !hasInlineMedia &&
+    postType !== 'product' &&
     post.templateType !== 'carousel' &&
-    post.templateType !== 'gallery' &&
-    post.templateType !== 'product';
+    post.templateType !== 'gallery';
 
   const isScheduledFuture =
     Boolean(post.scheduledAt) && Date.parse(post.scheduledAt!) > Date.now();
@@ -387,9 +390,9 @@ export default function FeedPostCard({
           {/* Standard Post Text / Titled Card Header & Tags */}
           {(() => {
             const isTitledPost =
-              post.templateType === 'article' ||
-              post.templateType === 'course' ||
-              post.templateType === 'jobs';
+              postType === 'article' ||
+              postType === 'course' ||
+              postType === 'job';
             const trimmedTitle = post.title.trim();
             const rawSummary = (post.subtitle || post.excerpt || '').trim();
             const summary =
@@ -508,6 +511,7 @@ export default function FeedPostCard({
           {showOuterTemplate && (
             <PostTemplateRenderer
               postId={post.id}
+              postType={postType}
               templateType={post.templateType}
               templateData={post.templateData}
               courseLessons={post.courseLessons}

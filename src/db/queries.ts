@@ -1173,151 +1173,140 @@ async function syncNormalizedPostData(
 
 async function attachNormalizedPostData(mappedPosts: BlogPost[]): Promise<BlogPost[]> {
   if (mappedPosts.length === 0) return mappedPosts;
-  const postIds = mappedPosts.map((p) => p.id);
+  const postIds = Array.from(new Set(mappedPosts.map((p) => p.id)));
 
-  const [
-    tagRows,
-    mentionRows,
-    mediaRows,
-    pollRows,
-    chartRows,
-    quizRows,
-    qaRows,
-    compareRows,
-    metaRows,
-  ] = await Promise.all([
-    db.select().from(postTags).where(inArray(postTags.postId, postIds)),
-    db.select().from(postMentions).where(inArray(postMentions.postId, postIds)),
-      db
-        .select()
-        .from(postMedias)
-        .where(inArray(postMedias.postId, postIds))
-        .orderBy(asc(postMedias.position)),
-      db.select().from(postPolls).where(inArray(postPolls.postId, postIds)),
-      db.select().from(postCharts).where(inArray(postCharts.postId, postIds)),
-      db.select().from(postQuizes).where(inArray(postQuizes.postId, postIds)),
-      db
-        .select()
-        .from(postQas)
-        .where(inArray(postQas.postId, postIds))
-        .orderBy(asc(postQas.position)),
-      db
-        .select()
-        .from(postCompares)
-        .where(inArray(postCompares.postId, postIds))
-        .orderBy(asc(postCompares.position)),
-      db.select().from(postMetas).where(inArray(postMetas.postId, postIds)),
-    ]);
+  const res = await db.execute(sql`
+    SELECT
+      p_id AS post_id,
+      COALESCE((SELECT json_agg(t.tag) FROM post_tags t WHERE t.post_id = p_id), '[]'::json) AS tags,
+      COALESCE((SELECT json_agg(m.username) FROM post_mentions m WHERE m.post_id = p_id), '[]'::json) AS mentions,
+      COALESCE((SELECT json_agg(row_to_json(pm) ORDER BY pm.position ASC) FROM (
+        SELECT media_type, url, name, caption, layout, mime_type, size_bytes, position
+        FROM post_medias WHERE post_id = p_id
+      ) pm), '[]'::json) AS medias,
+      (SELECT row_to_json(pp) FROM (
+        SELECT question, options, allow_multiple FROM post_polls WHERE post_id = p_id LIMIT 1
+      ) pp) AS poll,
+      (SELECT row_to_json(pc) FROM (
+        SELECT chart_type, title, labels, values FROM post_charts WHERE post_id = p_id LIMIT 1
+      ) pc) AS chart,
+      (SELECT row_to_json(pq) FROM (
+        SELECT title, mode, questions FROM post_quizes WHERE post_id = p_id LIMIT 1
+      ) pq) AS quiz,
+      COALESCE((SELECT json_agg(row_to_json(qa) ORDER BY qa.position ASC) FROM (
+        SELECT question, answer, position FROM post_qas WHERE post_id = p_id
+      ) qa), '[]'::json) AS qas,
+      COALESCE((SELECT json_agg(row_to_json(cmp) ORDER BY cmp.position ASC) FROM (
+        SELECT label, image_url, position FROM post_compares WHERE post_id = p_id
+      ) cmp), '[]'::json) AS compares,
+      COALESCE((SELECT json_agg(row_to_json(mt)) FROM (
+        SELECT meta_key, meta_value FROM post_metas WHERE post_id = p_id
+      ) mt), '[]'::json) AS metas
+    FROM unnest(ARRAY[${sql.join(postIds.map((id) => sql`${id}`), sql`, `)}]::int[]) AS p_id
+  `);
 
-  const tagsMap = new Map<number, string[]>();
-  for (const r of tagRows) {
-    const list = tagsMap.get(r.postId) || [];
-    list.push(r.tag);
-    tagsMap.set(r.postId, list);
-  }
+  type AggRow = {
+    post_id: number;
+    tags: string[] | null;
+    mentions: string[] | null;
+    medias: Array<{
+      media_type: string;
+      url: string;
+      name: string;
+      caption: string;
+      layout: string;
+      mime_type: string;
+      size_bytes: number | null;
+      position: number;
+    }> | null;
+    poll: { question: string; options: string[]; allow_multiple: boolean } | null;
+    chart: { chart_type: string; title: string; labels: string[]; values: number[] } | null;
+    quiz: {
+      title: string;
+      mode: string;
+      questions: Array<{ question: string; options: string[]; correctIndices: number[] }>;
+    } | null;
+    qas: Array<{ question: string; answer: string }> | null;
+    compares: Array<{ label: string; image_url: string }> | null;
+    metas: Array<{ meta_key: string; meta_value: string }> | null;
+  };
 
-  const mentionsMap = new Map<number, string[]>();
-  for (const r of mentionRows) {
-    const list = mentionsMap.get(r.postId) || [];
-    list.push(r.username);
-    mentionsMap.set(r.postId, list);
-  }
-
-  const mediaMap = new Map<number, PostTemplateData['media']>();
-  const audioMap = new Map<number, PostTemplateData['audios']>();
-  const docMap = new Map<number, PostTemplateData['documents']>();
-  for (const m of mediaRows) {
-    if (m.mediaType === 'photo' || m.mediaType === 'video') {
-      const list = mediaMap.get(m.postId) || [];
-      list.push({
-        url: m.url,
-        kind: m.mediaType === 'video' ? 'video' : 'image',
-        ...(m.name ? { name: m.name } : {}),
-        ...(m.caption ? { caption: m.caption } : {}),
-      });
-      mediaMap.set(m.postId, list);
-    } else if (m.mediaType === 'audio') {
-      const list = audioMap.get(m.postId) || [];
-      list.push({ url: m.url, name: m.name || 'Audio' });
-      audioMap.set(m.postId, list);
-    } else if (m.mediaType === 'document') {
-      const list = docMap.get(m.postId) || [];
-      list.push({
-        url: m.url,
-        name: m.name || 'Document',
-        ...(m.mimeType ? { mimeType: m.mimeType } : {}),
-        ...(typeof m.sizeBytes === 'number' ? { sizeBytes: m.sizeBytes } : {}),
-      });
-      docMap.set(m.postId, list);
-    }
-  }
-
-  const pollMap = new Map(pollRows.map((r) => [r.postId, r]));
-  const chartMap = new Map(chartRows.map((r) => [r.postId, r]));
-  const quizMap = new Map(quizRows.map((r) => [r.postId, r]));
-  const qaMap = new Map<number, NonNullable<PostTemplateData['qaItems']>>();
-  for (const q of qaRows) {
-    const list = qaMap.get(q.postId) || [];
-    list.push({ question: q.question, answer: q.answer });
-    qaMap.set(q.postId, list);
-  }
-  const compareMap = new Map<number, NonNullable<PostTemplateData['comparison']>>();
-  for (const c of compareRows) {
-    const list = compareMap.get(c.postId) || [];
-    list.push({ label: c.label, imageUrl: c.imageUrl });
-    compareMap.set(c.postId, list);
-  }
-  const metaMap = new Map<number, Map<string, string>>();
-  for (const m of metaRows) {
-    const map = metaMap.get(m.postId) || new Map<string, string>();
-    map.set(m.metaKey, m.metaValue);
-    metaMap.set(m.postId, map);
+  const byPostId = new Map<number, AggRow>();
+  for (const row of res.rows as unknown as AggRow[]) {
+    byPostId.set(Number(row.post_id), row);
   }
 
   return mappedPosts.map((p) => {
-    const normTags = tagsMap.get(p.id);
-    const metas = metaMap.get(p.id);
+    const agg = byPostId.get(p.id);
+    if (!agg) return p;
+
     const td: PostTemplateData = { ...(p.templateData || {}) };
+    const mediaList: NonNullable<PostTemplateData['media']> = [];
+    const audioList: NonNullable<PostTemplateData['audios']> = [];
+    const docList: NonNullable<PostTemplateData['documents']> = [];
 
-    const mList = mediaMap.get(p.id);
-    if (mList && mList.length > 0) td.media = mList;
-    const aList = audioMap.get(p.id);
-    if (aList && aList.length > 0) td.audios = aList;
-    const dList = docMap.get(p.id);
-    if (dList && dList.length > 0) td.documents = dList;
+    for (const m of agg.medias || []) {
+      if (m.media_type === 'photo' || m.media_type === 'video') {
+        mediaList.push({
+          url: m.url,
+          kind: m.media_type === 'video' ? 'video' : 'image',
+          ...(m.name ? { name: m.name } : {}),
+          ...(m.caption ? { caption: m.caption } : {}),
+        });
+      } else if (m.media_type === 'audio') {
+        audioList.push({ url: m.url, name: m.name || 'Audio' });
+      } else if (m.media_type === 'document') {
+        docList.push({
+          url: m.url,
+          name: m.name || 'Document',
+          ...(m.mime_type ? { mimeType: m.mime_type } : {}),
+          ...(typeof m.size_bytes === 'number' ? { sizeBytes: m.size_bytes } : {}),
+        });
+      }
+    }
 
-    const layoutMeta = metas?.get('media_layout');
+    if (mediaList.length > 0) td.media = mediaList;
+    if (audioList.length > 0) td.audios = audioList;
+    if (docList.length > 0) td.documents = docList;
+
+    const metaMap = new Map<string, string>();
+    for (const mt of agg.metas || []) {
+      metaMap.set(mt.meta_key, mt.meta_value);
+    }
+
+    const layoutMeta = metaMap.get('media_layout');
     if (layoutMeta) td.mediaLayout = layoutMeta as PostTemplateData['mediaLayout'];
 
-    const poll = pollMap.get(p.id);
-    if (poll && poll.options.length > 0) td.pollOptions = poll.options;
+    if (agg.poll && Array.isArray(agg.poll.options) && agg.poll.options.length > 0) {
+      td.pollOptions = agg.poll.options;
+    }
 
-    const chart = chartMap.get(p.id);
-    if (chart) {
+    if (agg.chart) {
       td.chart = {
-        chartType: (chart.chartType as 'bar' | 'pie' | 'line') || 'bar',
-        title: chart.title,
-        labels: chart.labels,
-        values: chart.values,
+        chartType: (agg.chart.chart_type as 'bar' | 'pie' | 'line') || 'bar',
+        title: agg.chart.title,
+        labels: agg.chart.labels,
+        values: agg.chart.values,
       };
     }
 
-    const quiz = quizMap.get(p.id);
-    if (quiz) {
+    if (agg.quiz) {
       td.quiz = {
-        title: quiz.title,
-        mode: (quiz.mode as 'single' | 'multiple') || 'single',
-        questions: quiz.questions,
+        title: agg.quiz.title,
+        mode: (agg.quiz.mode as 'single' | 'multiple') || 'single',
+        questions: agg.quiz.questions,
       };
     }
 
-    const qas = qaMap.get(p.id);
-    if (qas && qas.length > 0) td.qaItems = qas;
+    if (agg.qas && agg.qas.length > 0) {
+      td.qaItems = agg.qas.map((q) => ({ question: q.question, answer: q.answer }));
+    }
 
-    const compares = compareMap.get(p.id);
-    if (compares && compares.length > 0) td.comparison = compares;
+    if (agg.compares && agg.compares.length > 0) {
+      td.comparison = agg.compares.map((c) => ({ label: c.label, imageUrl: c.image_url }));
+    }
 
-    const productsRaw = metas?.get('products_json');
+    const productsRaw = metaMap.get('products_json');
     if (productsRaw) {
       try {
         td.products = JSON.parse(productsRaw);
@@ -1326,7 +1315,7 @@ async function attachNormalizedPostData(mappedPosts: BlogPost[]): Promise<BlogPo
       }
     }
 
-    const jobRaw = metas?.get('job_json');
+    const jobRaw = metaMap.get('job_json');
     if (jobRaw) {
       try {
         td.job = JSON.parse(jobRaw);
@@ -1335,11 +1324,10 @@ async function attachNormalizedPostData(mappedPosts: BlogPost[]): Promise<BlogPo
       }
     }
 
-    const normMentions = mentionsMap.get(p.id);
     return {
       ...p,
-      tags: normTags && normTags.length > 0 ? normTags : p.tags,
-      mentions: normMentions && normMentions.length > 0 ? normMentions : p.mentions,
+      tags: agg.tags && agg.tags.length > 0 ? agg.tags : p.tags,
+      mentions: agg.mentions && agg.mentions.length > 0 ? agg.mentions : p.mentions,
       templateData: td,
     };
   });
@@ -1351,8 +1339,6 @@ async function attachRepostedAndPollData(
 ): Promise<BlogPost[]> {
   if (mappedPosts.length === 0) return mappedPosts;
 
-  const withNormalized = await attachNormalizedPostData(mappedPosts);
-
   const repostIds = Array.from(
     new Set(
       mappedPosts
@@ -1361,16 +1347,22 @@ async function attachRepostedAndPollData(
     )
   );
 
-  let nextPosts = mappedPosts;
-  if (repostIds.length > 0) {
-    const origRows = await db
-      .select({
-        post: postCardSelection,
-        author: authorPublicSelection,
-      })
-      .from(posts)
-      .innerJoin(users, eq(posts.authorId, users.id))
-      .where(and(inArray(posts.id, repostIds), eq(posts.status, 'published')));
+  const [withNormalized, origRows] = await Promise.all([
+    attachNormalizedPostData(mappedPosts),
+    repostIds.length > 0
+      ? db
+          .select({
+            post: postCardSelection,
+            author: authorPublicSelection,
+          })
+          .from(posts)
+          .innerJoin(users, eq(posts.authorId, users.id))
+          .where(and(inArray(posts.id, repostIds), eq(posts.status, 'published')))
+      : Promise.resolve([]),
+  ]);
+
+  let nextPosts = withNormalized;
+  if (origRows.length > 0) {
 
     const origMap = new Map<number, EmbeddedOriginalPost>();
     for (const row of origRows) {
@@ -1731,7 +1723,16 @@ export async function listPublishedPostsFeed(options: {
       baseMapped,
       options.viewerId
     );
-    const withCourseLessons = await attachCourseLessonsToPosts(withRepostsAndPolls);
+    const [withCourseLessons, viewerPosts] = await Promise.all([
+      attachCourseLessonsToPosts(withRepostsAndPolls),
+      applyViewerFlagsToPosts(withRepostsAndPolls, options.viewerId),
+    ]);
+    const mergedPosts = viewerPosts.map((vp, idx) => ({
+      ...vp,
+      ...(withCourseLessons[idx]?.courseLessons
+        ? { courseLessons: withCourseLessons[idx].courseLessons }
+        : {}),
+    }));
 
     if (isDefaultHomeQuery) {
       const hasMore = offset + rows.length < total;
@@ -1742,22 +1743,16 @@ export async function listPublishedPostsFeed(options: {
         hasMore,
         categoryCounts,
       };
-      const viewerPosts = await applyViewerFlagsToPosts(
-        withCourseLessons,
-        options.viewerId
-      );
       return {
-        posts: viewerPosts,
+        posts: mergedPosts,
         total,
         hasMore,
         categoryCounts,
       };
     }
 
-    const hydrated = await applyViewerFlagsToPosts(withCourseLessons, options.viewerId);
-
     return {
-      posts: hydrated,
+      posts: mergedPosts,
       total,
       hasMore: offset + rows.length < total,
       categoryCounts,

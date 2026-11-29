@@ -38,6 +38,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
 import ImageEditorModal from '@/components/ImageEditorModal';
 import { ProductCarouselBlock } from '@/components/PostTemplateRenderer';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -252,6 +262,11 @@ export default function InlinePostComposer({
   // Uploading & submitting states
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [draftPostId, setDraftPostId] = useState<number | null>(null);
+  const draftPostIdRef = useRef<number | null>(null);
+  const draftSavingRef = useRef(false);
+  const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
+  const [discardingDraft, setDiscardingDraft] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -702,8 +717,202 @@ export default function InlinePostComposer({
     setMarkdownPreview(false);
     setVisibility('public');
     setAllowedUserIds([]);
+    draftPostIdRef.current = null;
+    setDraftPostId(null);
     setError('');
     setTemplate('post');
+  };
+
+  const deleteServerFiles = useCallback(
+    async (urls: Array<string | undefined | null>) => {
+      const cleanUrls = Array.from(
+        new Set(urls.map((u) => (u || '').trim()).filter(Boolean))
+      );
+      if (cleanUrls.length === 0) return;
+      try {
+        await apiFetch('/api/upload', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ urls: cleanUrls }),
+        });
+      } catch {
+        // Ignore network errors during cleanup
+      }
+    },
+    [apiFetch]
+  );
+
+  const hasDraftContent = useMemo(() => {
+    return (
+      bodyText.trim().length > 0 ||
+      mediaItems.length > 0 ||
+      audioItems.length > 0 ||
+      documents.length > 0 ||
+      (pollEnabled && pollOptions.some((o) => o.trim().length > 0)) ||
+      chartEnabled ||
+      quizEnabled ||
+      (qaEnabled && qaItems.some((q) => q.question.trim() || q.answer.trim())) ||
+      comparisonItems.length > 0 ||
+      products.length > 0 ||
+      (template === 'jobs' && jobDraft.jobTitle.trim().length > 0)
+    );
+  }, [
+    audioItems.length,
+    bodyText,
+    chartEnabled,
+    comparisonItems.length,
+    documents.length,
+    jobDraft.jobTitle,
+    mediaItems.length,
+    pollEnabled,
+    pollOptions,
+    products.length,
+    qaEnabled,
+    qaItems,
+    quizEnabled,
+    template,
+  ]);
+
+  // Auto-save draft while user writes or uploads media in feed mode
+  useEffect(() => {
+    if (
+      mode !== 'feed' ||
+      !expanded ||
+      !user ||
+      !user.emailVerified ||
+      submitting ||
+      discardingDraft ||
+      !hasDraftContent
+    ) {
+      if (
+        mode === 'feed' &&
+        expanded &&
+        !submitting &&
+        !discardingDraft &&
+        !hasDraftContent &&
+        draftPostIdRef.current !== null
+      ) {
+        const emptyDraftId = draftPostIdRef.current;
+        draftPostIdRef.current = null;
+        setDraftPostId(null);
+        void apiFetch(`/api/posts/${emptyDraftId}`, { method: 'DELETE' }).catch(() => {});
+      }
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      if (draftSavingRef.current) return;
+      const built = buildTemplatePayload();
+      const hasTemplateData = Object.keys(built.templateData).length > 0;
+      if (!built.title && !built.contentHtml && !hasTemplateData) return;
+
+      draftSavingRef.current = true;
+      try {
+        const mergedTags = Array.from(new Set([...tags, ...detectedHashtags])).slice(0, 5);
+        const mentions = extractMentionsFromText(bodyText);
+        const payload = {
+          title: built.title,
+          subtitle: built.subtitle,
+          contentType: template === 'post' && markdownMode ? 'markdown' : 'text',
+          content: template === 'post' ? bodyText : built.contentHtml,
+          contentHtml: built.contentHtml,
+          category: template === 'jobs' ? 'Business' : 'Essays',
+          tags: mergedTags,
+          status: 'draft',
+          visibility,
+          allowedUserIds: visibility === 'specific' ? allowedUserIds : [],
+          scheduledAt: scheduledAt ? new Date(scheduledAt).toISOString() : null,
+          mentions,
+          type:
+            built.templateType === 'product'
+              ? 'product'
+              : built.templateType === 'jobs'
+                ? 'job'
+                : built.templateType === 'article'
+                  ? 'article'
+                  : built.templateType === 'course'
+                    ? 'course'
+                    : 'feed',
+          templateType: built.templateType,
+          templateData: built.templateData,
+        };
+
+        const existingId = draftPostIdRef.current;
+        const res = await apiFetch(
+          existingId ? `/api/posts/${existingId}` : '/api/posts',
+          {
+            method: existingId ? 'PATCH' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          }
+        );
+        if (res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { post?: BlogPost };
+          if (!existingId && data.post?.id) {
+            draftPostIdRef.current = data.post.id;
+            setDraftPostId(data.post.id);
+          }
+        }
+      } catch {
+        // Ignore background draft save failures
+      } finally {
+        draftSavingRef.current = false;
+      }
+    }, 900);
+
+    return () => clearTimeout(timer);
+  }, [
+    allowedUserIds,
+    apiFetch,
+    bodyText,
+    buildTemplatePayload,
+    detectedHashtags,
+    discardingDraft,
+    expanded,
+    hasDraftContent,
+    markdownMode,
+    mode,
+    scheduledAt,
+    submitting,
+    tags,
+    template,
+    user,
+    visibility,
+  ]);
+
+  const handleRequestClose = () => {
+    if (draftPostIdRef.current !== null || hasDraftContent) {
+      setCloseConfirmOpen(true);
+      return;
+    }
+    setExpanded(false);
+    setVisibilityMenuOpen(false);
+  };
+
+  const handleConfirmDiscard = async () => {
+    setDiscardingDraft(true);
+    try {
+      const urlsToDelete = [
+        ...mediaItems.map((m) => m.url),
+        ...audioItems.map((a) => a.url),
+        ...documents.map((d) => d.url),
+        ...comparisonItems.map((c) => c.imageUrl),
+        ...products.map((p) => p.imageUrl),
+        prodDraft.imageUrl,
+      ];
+
+      const existingId = draftPostIdRef.current;
+      if (existingId) {
+        await apiFetch(`/api/posts/${existingId}`, { method: 'DELETE' }).catch(() => {});
+      }
+      await deleteServerFiles(urlsToDelete);
+    } finally {
+      setDiscardingDraft(false);
+      setCloseConfirmOpen(false);
+      resetForm();
+      setExpanded(false);
+      setVisibilityMenuOpen(false);
+    }
   };
 
   const handlePublish = async () => {
@@ -738,10 +947,13 @@ export default function InlinePostComposer({
       const mergedTags = Array.from(new Set([...tags, ...detectedHashtags])).slice(0, 5);
       const mentions = extractMentionsFromText(bodyText);
 
-      const res = await apiFetch('/api/posts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const existingDraftId = draftPostIdRef.current;
+      const res = await apiFetch(
+        existingDraftId ? `/api/posts/${existingDraftId}` : '/api/posts',
+        {
+          method: existingDraftId ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
           title: built.title,
           subtitle: built.subtitle,
           contentType: template === 'post' && markdownMode ? 'markdown' : 'text',
@@ -966,10 +1178,7 @@ export default function InlinePostComposer({
                 />
                 <button
                   type="button"
-                  onClick={() => {
-                    setExpanded(false);
-                    setVisibilityMenuOpen(false);
-                  }}
+                  onClick={handleRequestClose}
                   aria-label="Collapse composer"
                   className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
                 >
@@ -1306,8 +1515,10 @@ export default function InlinePostComposer({
                               <button
                                 type="button"
                                 onClick={() => {
+                                  const removedUrl = active.url;
                                   setMediaItems((prev) => prev.filter((_, i) => i !== safeIdx));
                                   setMediaCarouselIdx(0);
+                                  void deleteServerFiles([removedUrl]);
                                 }}
                                 aria-label="Remove video"
                                 className="absolute top-2 right-2 px-2 py-0.5 rounded bg-black/75 text-white text-[11px] font-semibold hover:bg-red-600"
@@ -1410,9 +1621,11 @@ export default function InlinePostComposer({
                             />
                             <button
                               type="button"
-                              onClick={() =>
-                                setMediaItems((prev) => prev.filter((_, i) => i !== idx))
-                              }
+                              onClick={() => {
+                                const removedUrl = m.url;
+                                setMediaItems((prev) => prev.filter((_, i) => i !== idx));
+                                void deleteServerFiles([removedUrl]);
+                              }}
                               aria-label="Remove video"
                               className="absolute top-2 right-2 px-2 py-0.5 rounded bg-black/75 text-white text-[11px] font-semibold hover:bg-red-600"
                             >
@@ -1449,9 +1662,11 @@ export default function InlinePostComposer({
                       <audio src={item.url} controls className="flex-1 min-w-0 h-10" />
                       <button
                         type="button"
-                        onClick={() =>
-                          setAudioItems((prev) => prev.filter((_, i) => i !== idx))
-                        }
+                        onClick={() => {
+                          const removedUrl = item.url;
+                          setAudioItems((prev) => prev.filter((_, i) => i !== idx));
+                          void deleteServerFiles([removedUrl]);
+                        }}
                         aria-label="Remove audio"
                         title="Remove audio"
                         className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 hover:bg-stone-100 dark:hover:bg-stone-800 shrink-0 transition-colors"
@@ -1484,9 +1699,11 @@ export default function InlinePostComposer({
                       </div>
                       <button
                         type="button"
-                        onClick={() =>
-                          setDocuments((prev) => prev.filter((_, i) => i !== idx))
-                        }
+                        onClick={() => {
+                          const removedUrl = doc.url;
+                          setDocuments((prev) => prev.filter((_, i) => i !== idx));
+                          void deleteServerFiles([removedUrl]);
+                        }}
                         aria-label="Remove document"
                         className="text-stone-400 hover:text-red-600 shrink-0"
                       >
@@ -1978,8 +2195,10 @@ export default function InlinePostComposer({
                       <button
                         type="button"
                         onClick={() => {
+                          const removedUrls = comparisonItems.map((c) => c.imageUrl);
                           setComparisonItems([]);
                           setComparisonEnabled(false);
+                          void deleteServerFiles(removedUrls);
                         }}
                         className="text-xs text-stone-400 hover:text-red-600"
                       >
@@ -2227,9 +2446,13 @@ export default function InlinePostComposer({
                 setProdDraft(prod);
                 setProductDialogOpen(true);
               }}
-              onDeleteProduct={(idx) =>
-                setProducts((prev) => prev.filter((_, i) => i !== idx))
-              }
+              onDeleteProduct={(idx) => {
+                const removedUrl = products[idx]?.imageUrl;
+                setProducts((prev) => prev.filter((_, i) => i !== idx));
+                if (removedUrl) {
+                  void deleteServerFiles([removedUrl]);
+                }
+              }}
             />
           )}
 
@@ -2669,7 +2892,13 @@ export default function InlinePostComposer({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setProdDraft((p) => ({ ...p, imageUrl: '' }))}
+                    onClick={() => {
+                      const removedUrl = prodDraft.imageUrl;
+                      setProdDraft((p) => ({ ...p, imageUrl: '' }));
+                      if (removedUrl) {
+                        void deleteServerFiles([removedUrl]);
+                      }
+                    }}
                     aria-label="Remove product image"
                     title="Remove product image"
                     className="p-1 rounded-full bg-black/70 hover:bg-red-600 text-white transition-colors"
@@ -2767,9 +2996,13 @@ export default function InlinePostComposer({
           onClose={() => setEditingMediaIdx(null)}
           onRemove={() => {
             const targetIdx = editingMediaIdx;
+            const removedUrl = mediaItems[targetIdx]?.url;
             setMediaItems((prev) => prev.filter((_, i) => i !== targetIdx));
             setMediaCarouselIdx(0);
             setEditingMediaIdx(null);
+            if (removedUrl) {
+              void deleteServerFiles([removedUrl]);
+            }
           }}
           onSave={async (blob, caption) => {
             const targetIdx = editingMediaIdx;
@@ -2801,8 +3034,12 @@ export default function InlinePostComposer({
           hideCaption
           onClose={() => setEditingProductImage(false)}
           onRemove={() => {
+            const removedUrl = prodDraft.imageUrl;
             setProdDraft((p) => ({ ...p, imageUrl: '' }));
             setEditingProductImage(false);
+            if (removedUrl) {
+              void deleteServerFiles([removedUrl]);
+            }
           }}
           onSave={async (blob) => {
             const ext = blob.type === 'image/jpeg' ? 'jpg' : 'webp';
@@ -2816,6 +3053,31 @@ export default function InlinePostComposer({
           }}
         />
       )}
+
+      {/* CONFIRM DISCARD DRAFT ALERT */}
+      <AlertDialog open={closeConfirmOpen} onOpenChange={setCloseConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Discard this draft?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Closing the composer will permanently delete this draft post and any uploaded files from the server.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={discardingDraft}>Keep editing</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={discardingDraft}
+              onClick={(e) => {
+                e.preventDefault();
+                void handleConfirmDiscard();
+              }}
+              className="bg-red-600 text-white hover:bg-red-700 dark:bg-red-600 dark:hover:bg-red-700"
+            >
+              {discardingDraft ? 'Deleting...' : 'Discard & delete'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }

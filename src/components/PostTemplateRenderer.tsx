@@ -45,7 +45,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import type { PostTemplateType } from '@/lib/constants';
+import type { PostTemplateType, PostType } from '@/lib/constants';
 import { markdownToHtml } from '@/lib/markdown';
 import { normalizeExternalHref } from '@/lib/sanitize';
 import type {
@@ -63,6 +63,7 @@ import type {
 
 interface PostTemplateRendererProps {
   postId: number;
+  postType?: PostType;
   templateType?: PostTemplateType;
   templateData?: PostTemplateData;
   courseLessons?: CourseLessonItem[];
@@ -95,7 +96,8 @@ function formatFileSize(bytes?: number): string {
 export function hasRenderableTemplateContent(
   templateType?: PostTemplateType,
   templateData?: PostTemplateData,
-  courseLessons?: CourseLessonItem[]
+  courseLessons?: CourseLessonItem[],
+  postType?: PostType
 ): boolean {
   if (!templateData && (!courseLessons || courseLessons.length === 0)) return false;
   const data = templateData ?? {};
@@ -103,10 +105,10 @@ export function hasRenderableTemplateContent(
   if (templateType === 'carousel' && (data.slides?.length ?? 0) > 0) return true;
   if (templateType === 'gallery' && (data.images?.length ?? 0) > 0) return true;
   if (templateType === 'quote' && Boolean(data.quoteText)) return true;
-  if (templateType === 'product' && (data.products?.length ?? 0) > 0) return true;
-  if (templateType === 'jobs' && Boolean(data.job?.jobTitle)) return true;
+  if ((postType === 'product' || templateType === 'product') && (data.products?.length ?? 0) > 0) return true;
+  if ((postType === 'job' || templateType === 'jobs') && Boolean(data.job?.jobTitle)) return true;
   if (
-    templateType === 'course' &&
+    (postType === 'course' || templateType === 'course') &&
     ((courseLessons?.length ?? 0) > 0 ||
       Boolean(data.courseOverview?.bodyText) ||
       hasRenderableTemplateContent(
@@ -1185,6 +1187,7 @@ function MediaGalleryBlock({
 
 export default function PostTemplateRenderer({
   postId,
+  postType,
   templateType = 'text',
   templateData = {},
   courseLessons = [],
@@ -1367,7 +1370,7 @@ export default function PostTemplateRenderer({
   };
 
   // 1. PRODUCT TEMPLATE (Carousel view)
-  if (templateType === 'product' || (templateData.products?.length ?? 0) > 0) {
+  if (postType === 'product' || templateType === 'product' || (templateData.products?.length ?? 0) > 0) {
     return (
       <>
         <ProductCarouselBlock
@@ -1382,7 +1385,7 @@ export default function PostTemplateRenderer({
   }
 
   // 2. JOBS TEMPLATE
-  if (templateType === 'jobs' && templateData.job) {
+  if ((postType === 'job' || templateType === 'jobs') && templateData.job) {
     const job = templateData.job;
     const applyHref = job.applyUrl
       ? normalizeExternalHref(job.applyUrl)
@@ -1480,7 +1483,7 @@ export default function PostTemplateRenderer({
   }
 
   // 3. COURSE TEMPLATE
-  if (templateType === 'course') {
+  if (postType === 'course' || templateType === 'course') {
     const overview = templateData.courseOverview;
     const totalTopics = courseLessons.reduce(
       (sum, lesson) => sum + (lesson.topics?.length ?? 0),

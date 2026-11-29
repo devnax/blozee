@@ -78,6 +78,7 @@ function ProfileContent() {
   }>({ followersCount: 0, followingCount: 0 });
 
   const [loadingData, setLoadingData] = useState(true);
+  const [loadedTabs, setLoadedTabs] = useState<Record<string, boolean>>({});
   const [postToDelete, setPostToDelete] = useState<BlogPost | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [busySaveId, setBusySaveId] = useState<number | null>(null);
@@ -101,39 +102,14 @@ function ProfileContent() {
     if (!user) return;
     setLoadingData(true);
     try {
-      const [mineRes, repostedRes, savedRes, likedRes, analyticsRes, profileRes] =
-        await Promise.all([
-          apiFetch('/api/posts?mine=1'),
-          apiFetch('/api/posts?reposted=1'),
-          apiFetch('/api/posts?saved=1'),
-          apiFetch('/api/posts?liked=1'),
-          apiFetch('/api/analytics?days=14'),
-          apiFetch(`/api/users/${user.id}/follow`),
-        ]);
+      const [mineRes, profileRes] = await Promise.all([
+        apiFetch('/api/posts?mine=1'),
+        apiFetch(`/api/users/${user.id}/follow`),
+      ]);
 
       if (mineRes.ok) {
         const mineJson = (await mineRes.json().catch(() => ({}))) as { posts?: BlogPost[] };
         setMyPosts(mineJson.posts || []);
-      }
-      if (repostedRes.ok) {
-        const repostedJson = (await repostedRes.json().catch(() => ({}))) as {
-          posts?: BlogPost[];
-        };
-        setRepostedPosts(repostedJson.posts || []);
-      }
-      if (savedRes.ok) {
-        const savedJson = (await savedRes.json().catch(() => ({}))) as { posts?: BlogPost[] };
-        setSavedPosts(savedJson.posts || []);
-      }
-      if (likedRes.ok) {
-        const likedJson = (await likedRes.json().catch(() => ({}))) as { posts?: BlogPost[] };
-        setLikedPosts(likedJson.posts || []);
-      }
-      if (analyticsRes.ok) {
-        const analyticsJson = (await analyticsRes.json().catch(() => ({}))) as {
-          summary?: AnalyticsSummary;
-        };
-        setSummary(analyticsJson.summary || null);
       }
       if (profileRes.ok) {
         const profileJson = (await profileRes.json().catch(() => ({}))) as {
@@ -156,6 +132,61 @@ function ProfileContent() {
   useEffect(() => {
     void loadProfileData();
   }, [loadProfileData]);
+
+  // Lazy-load secondary tabs only when opened
+  useEffect(() => {
+    if (!user) return;
+    if (
+      activeTab !== 'reposts' &&
+      activeTab !== 'saved' &&
+      activeTab !== 'likes' &&
+      activeTab !== 'analytics'
+    ) {
+      return;
+    }
+    if (loadedTabs[activeTab]) return;
+
+    let cancelled = false;
+    setLoadedTabs((prev) => ({ ...prev, [activeTab]: true }));
+
+    (async () => {
+      try {
+        if (activeTab === 'reposts') {
+          const res = await apiFetch('/api/posts?reposted=1');
+          if (!cancelled && res.ok) {
+            const json = (await res.json().catch(() => ({}))) as { posts?: BlogPost[] };
+            setRepostedPosts(json.posts || []);
+          }
+        } else if (activeTab === 'saved') {
+          const res = await apiFetch('/api/posts?saved=1');
+          if (!cancelled && res.ok) {
+            const json = (await res.json().catch(() => ({}))) as { posts?: BlogPost[] };
+            setSavedPosts(json.posts || []);
+          }
+        } else if (activeTab === 'likes') {
+          const res = await apiFetch('/api/posts?liked=1');
+          if (!cancelled && res.ok) {
+            const json = (await res.json().catch(() => ({}))) as { posts?: BlogPost[] };
+            setLikedPosts(json.posts || []);
+          }
+        } else if (activeTab === 'analytics') {
+          const res = await apiFetch('/api/analytics?days=14');
+          if (!cancelled && res.ok) {
+            const json = (await res.json().catch(() => ({}))) as {
+              summary?: AnalyticsSummary;
+            };
+            setSummary(json.summary || null);
+          }
+        }
+      } catch {
+        // Ignore transient network/parse failures
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, apiFetch, loadedTabs, user]);
 
   const handleConfirmDelete = async () => {
     if (!postToDelete) return;

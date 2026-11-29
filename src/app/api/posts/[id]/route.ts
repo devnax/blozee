@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   deleteBlogPost,
+  getPostByIdForViewer,
   getPostPageBundle,
   updateBlogPost,
 } from '@/db/queries.ts';
 import { assertCsrfProtection, getAuthUserFromRequest } from '@/lib/auth';
+import { deleteManagedMediaByUrl } from '@/lib/r2';
 import { BLOG_CATEGORIES, VALIDATION_LIMITS, type BlogCategory } from '@/lib/constants';
 import {
   buildExcerpt,
@@ -84,6 +86,8 @@ export async function PATCH(
     const body = (await request.json()) as {
       title?: string;
       subtitle?: string;
+      contentType?: string;
+      content?: string;
       contentHtml?: string;
       coverImage?: string;
       category?: string;
@@ -166,6 +170,10 @@ export async function PATCH(
       {
         title,
         subtitle,
+        ...(body.contentType !== undefined
+          ? { contentType: body.contentType === 'markdown' ? 'markdown' : 'text' }
+          : {}),
+        ...(typeof body.content === 'string' ? { content: body.content } : {}),
         contentHtml,
         excerpt: buildExcerpt(subtitle, contentHtml),
         coverImage,
@@ -192,7 +200,8 @@ export async function PATCH(
       );
     }
 
-    return NextResponse.json({ post: updated });
+    const hydrated = await getPostByIdForViewer(updated.id, authUser.id);
+    return NextResponse.json({ post: hydrated ?? updated });
   } catch (error) {
     console.error('PATCH /api/posts/[id] failed:', error);
     return NextResponse.json({ error: 'Unable to update essay.' }, { status: 500 });
@@ -219,6 +228,7 @@ export async function DELETE(
   }
 
   try {
+    const existingPost = await getPostByIdForViewer(postId, authUser.id);
     const ok = await deleteBlogPost(postId, authUser.id, Boolean(authUser.isAdmin));
     if (!ok) {
       return NextResponse.json(
@@ -226,6 +236,26 @@ export async function DELETE(
         { status: 404 }
       );
     }
+
+    if (existingPost) {
+      const td = existingPost.templateData || {};
+      const mediaUrls = [
+        existingPost.coverImage,
+        ...(td.media || []).map((m) => m.url),
+        ...(td.audios || []).map((a) => a.url),
+        ...(td.documents || []).map((d) => d.url),
+        ...(td.comparison || []).map((c) => c.imageUrl),
+        ...(td.products || []).map((p) => p.imageUrl),
+      ].filter((u): u is string => Boolean(u && u.trim()));
+
+      for (const u of new Set(mediaUrls)) {
+        await deleteManagedMediaByUrl(
+          u,
+          authUser.isAdmin ? undefined : authUser.id
+        ).catch(() => {});
+      }
+    }
+
     return NextResponse.json({ deleted: true });
   } catch (error) {
     console.error('DELETE /api/posts/[id] failed:', error);
