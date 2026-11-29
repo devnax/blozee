@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "pkill -9 -f '[n]ext-server' 2>/dev/null || true; rm -f .next/dev/lock; exec next dev -p 3000 -H 0.0.0.0 #",
     "build": "next build",
