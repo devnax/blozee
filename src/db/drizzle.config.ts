@@ -8,16 +8,27 @@ function resolveDbCredentials() {
   if (databaseUrl) {
     const parsed = new URL(databaseUrl);
     const sslMode = parsed.searchParams.get('sslmode');
+    const isInternalOrLocalHost =
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '127.0.0.1' ||
+      !parsed.hostname.includes('.');
+    const useSsl =
+      sslMode === 'disable' || process.env.SQL_SSL === 'false'
+        ? false
+        : sslMode === 'require' ||
+            sslMode === 'verify-full' ||
+            process.env.SQL_SSL === 'true'
+          ? ({ rejectUnauthorized: false } as const)
+          : isInternalOrLocalHost
+            ? false
+            : ({ rejectUnauthorized: false } as const);
     return {
       host: parsed.hostname,
       port: parsed.port ? Number(parsed.port) : 5432,
       user: decodeURIComponent(parsed.username),
       password: decodeURIComponent(parsed.password),
       database: parsed.pathname.replace(/^\//, '') || 'neondb',
-      ssl:
-        sslMode === 'disable'
-          ? false
-          : ({ rejectUnauthorized: false } as const),
+      ssl: useSsl,
     };
   }
 

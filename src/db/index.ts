@@ -18,12 +18,20 @@ function buildPoolConfig(maxConnections: number): PoolConfig {
   if (databaseUrl) {
     const parsed = new URL(databaseUrl);
     const sslMode = parsed.searchParams.get('sslmode');
+    const isInternalOrLocalHost =
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '127.0.0.1' ||
+      !parsed.hostname.includes('.');
     const useSsl =
-      sslMode === 'disable'
+      sslMode === 'disable' || getEnvValue('SQL_SSL') === 'false'
         ? false
-        : getEnvValue('SQL_SSL') === 'false'
-          ? false
-          : { rejectUnauthorized: false };
+        : sslMode === 'require' ||
+            sslMode === 'verify-full' ||
+            getEnvValue('SQL_SSL') === 'true'
+          ? { rejectUnauthorized: false }
+          : isInternalOrLocalHost
+            ? false
+            : { rejectUnauthorized: false };
 
     return {
       host: parsed.hostname,
