@@ -125,7 +125,7 @@ export default function LeftNavSidebar() {
                   : 'text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-200/60 dark:hover:bg-stone-800/70'
               }`}
             >
-              <Icon className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55] shrink-0" />
+              <Icon className="w-5 h-5 text-[#9a3412] dark:text-[#ea8c55] shrink-0" />
               <span>{item.label}</span>
             </Link>
           );

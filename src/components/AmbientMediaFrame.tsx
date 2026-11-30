@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { useApp } from '@/components/AppProviders';
+import EditorialVideoPlayer from '@/components/EditorialVideoPlayer';
 import SafeImage from '@/components/SafeImage';
 
 function sampleDominantRgb(
@@ -51,12 +53,14 @@ export default function AmbientMediaFrame({
   fullWidthOnMobile = false,
   className = '',
 }: AmbientMediaFrameProps) {
+  const { resolveMediaUrl } = useApp();
+  const resolvedSrc =
+    src.startsWith('blob:') || src.startsWith('data:') ? src : resolveMediaUrl(src);
   const [ambientColor, setAmbientColor] = useState<string>('rgb(24, 24, 27)');
-  const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     setAmbientColor('rgb(24, 24, 27)');
-    if (kind !== 'image' || !src) return;
+    if (kind !== 'image' || !resolvedSrc) return;
 
     let cancelled = false;
     const probe = new Image();
@@ -66,15 +70,13 @@ export default function AmbientMediaFrame({
       const sampled = sampleDominantRgb(probe);
       if (sampled) setAmbientColor(sampled);
     };
-    probe.src = src;
+    probe.src = resolvedSrc;
     return () => {
       cancelled = true;
     };
-  }, [kind, src]);
+  }, [kind, resolvedSrc]);
 
-  const handleVideoLoadedData = useCallback(() => {
-    const el = videoRef.current;
-    if (!el) return;
+  const handleVideoLoadedData = useCallback((el: HTMLVideoElement) => {
     const sampled = sampleDominantRgb(el);
     if (sampled) setAmbientColor(sampled);
   }, []);
@@ -85,9 +87,9 @@ export default function AmbientMediaFrame({
       style={{ backgroundColor: ambientColor }}
     >
       {/* Blurred ambient color backdrop */}
-      {kind === 'image' ? (
+      {kind === 'image' && resolvedSrc ? (
         <img
-          src={src}
+          src={resolvedSrc}
           alt=""
           aria-hidden="true"
           referrerPolicy="no-referrer"
@@ -109,19 +111,15 @@ export default function AmbientMediaFrame({
 
       {/* Centered primary media */}
       {kind === 'video' ? (
-        <video
-          ref={videoRef}
-          src={src}
-          controls
-          playsInline
-          preload="metadata"
-          crossOrigin="anonymous"
-          onLoadedData={handleVideoLoadedData}
-          className="relative z-10 block w-auto max-w-full max-h-[420px] sm:max-h-[480px] h-auto mx-auto"
+        <EditorialVideoPlayer
+          src={resolvedSrc}
+          onVideoLoadedData={handleVideoLoadedData}
+          className="relative z-10 w-full"
+          videoClassName="w-auto max-w-full max-h-[420px] sm:max-h-[480px] h-auto mx-auto"
         />
       ) : (
         <SafeImage
-          src={src}
+          src={resolvedSrc}
           alt={alt}
           fallbackLabel={fallbackLabel}
           className="relative z-10 block w-auto max-w-full max-h-[420px] sm:max-h-[480px] h-auto mx-auto"

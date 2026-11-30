@@ -40,6 +40,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
 import AmbientMediaFrame from '@/components/AmbientMediaFrame';
+import EditorialVideoPlayer from '@/components/EditorialVideoPlayer';
 import JobApplicationDialog from '@/components/JobApplicationDialog';
 import SafeImage from '@/components/SafeImage';
 import {
@@ -1025,15 +1026,11 @@ function MediaGalleryBlock({
     return (
       <div className="relative overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800 bg-black">
         {active.kind === 'video' ? (
-          <div onClick={(e) => e.stopPropagation()}>
-            <video
-              src={active.url}
-              controls
-              playsInline
-              preload="metadata"
-              className="w-full max-h-[420px] object-contain"
-            />
-          </div>
+          <EditorialVideoPlayer
+            src={active.url}
+            className="w-full"
+            videoClassName="w-full max-h-[420px] object-contain"
+          />
         ) : (
           <button
             type="button"
@@ -1111,7 +1108,7 @@ function MediaGalleryBlock({
           : 'grid-cols-2';
 
   return (
-    <div className={`-mx-5 w-[calc(100%+2.5rem)] grid gap-1 ${gridClass}`}>
+    <div className={`w-full grid gap-1 ${gridClass}`}>
       {media.map((item, idx) => {
         const remaining = media.length - 1;
         let spanAndAspect = 'w-full aspect-[4/3]';
@@ -1144,7 +1141,7 @@ function MediaGalleryBlock({
             onClick={(e) => e.stopPropagation()}
             className={
               media.length === 1
-                ? '-mx-5 w-[calc(100%+2.5rem)]'
+                ? 'w-full'
                 : layout === 'featured'
                   ? isFullRow
                     ? 'col-span-6'
@@ -1173,7 +1170,7 @@ function MediaGalleryBlock({
               e.stopPropagation();
               onExpandImage(item.url, item.caption || '');
             }}
-            className="-mx-5 w-[calc(100%+2.5rem)] block text-left"
+            className="w-full block text-left"
           >
             <AmbientMediaFrame
               kind="image"

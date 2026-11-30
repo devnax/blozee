@@ -13,6 +13,7 @@ import {
   normalizeSkills,
   normalizeUsername,
 } from '@/lib/sanitize';
+import { deleteManagedMediaByUrl } from '@/lib/r2';
 
 export async function GET(request: NextRequest) {
   const user = await getAuthUserFromRequest(request);
@@ -81,20 +82,23 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
+    const nextPhotoUrl =
+      body.photoUrl !== undefined
+        ? normalizeImageReference(body.photoUrl)
+        : undefined;
+    const nextBannerUrl =
+      body.bannerUrl !== undefined
+        ? normalizeImageReference(body.bannerUrl)
+        : undefined;
+
     const updated = await updateUserProfileRecord(user.id, {
       username:
         body.username !== undefined ? normalizeUsername(body.username) : undefined,
       displayName: body.displayName,
       bio: body.bio,
       skills: body.skills !== undefined ? normalizeSkills(body.skills) : undefined,
-      photoUrl:
-        body.photoUrl !== undefined
-          ? normalizeImageReference(body.photoUrl)
-          : undefined,
-      bannerUrl:
-        body.bannerUrl !== undefined
-          ? normalizeImageReference(body.bannerUrl)
-          : undefined,
+      photoUrl: nextPhotoUrl,
+      bannerUrl: nextBannerUrl,
       websiteUrl: normalizeSafeHttpUrl(body.websiteUrl),
       twitterUrl: normalizeSafeHttpUrl(body.twitterUrl),
       githubUrl: normalizeSafeHttpUrl(body.githubUrl),
@@ -104,6 +108,17 @@ export async function PATCH(request: NextRequest) {
 
     if (!updated) {
       return NextResponse.json({ error: 'Account not found.' }, { status: 404 });
+    }
+
+    const deletions: Promise<unknown>[] = [];
+    if (nextPhotoUrl !== undefined && user.photoUrl && nextPhotoUrl !== user.photoUrl) {
+      deletions.push(deleteManagedMediaByUrl(user.photoUrl, user.id).catch(() => false));
+    }
+    if (nextBannerUrl !== undefined && user.bannerUrl && nextBannerUrl !== user.bannerUrl) {
+      deletions.push(deleteManagedMediaByUrl(user.bannerUrl, user.id).catch(() => false));
+    }
+    if (deletions.length > 0) {
+      await Promise.all(deletions);
     }
 
     return NextResponse.json({ user: serializeAuthUser(updated) });

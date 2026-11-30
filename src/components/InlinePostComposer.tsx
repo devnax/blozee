@@ -36,6 +36,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
 import AmbientMediaFrame from '@/components/AmbientMediaFrame';
+import EditorialVideoPlayer from '@/components/EditorialVideoPlayer';
 import ImageEditorModal from '@/components/ImageEditorModal';
 import LexicalPostEditor, {
   type LexicalPostEditorHandle,
@@ -681,6 +682,7 @@ export default function InlinePostComposer({
           nextItems.push({ url, kind: 'image', name: file.name });
         } else if (file.type.startsWith('video/')) {
           const uploaded = await uploadMediaFileToServer(file, 'media', apiFetch);
+          localMediaUrlMapRef.current.set(uploaded.url, URL.createObjectURL(file));
           nextItems.push({ url: uploaded.url, kind: 'video', name: uploaded.name });
         }
       }
@@ -1838,12 +1840,11 @@ export default function InlinePostComposer({
                         <div className="relative w-full rounded-xl overflow-hidden border border-stone-200 dark:border-stone-800 bg-black">
                           {active.kind === 'video' ? (
                             <div className="relative w-full">
-                              <video
-                                src={active.url}
-                                controls
-                                muted
-                                playsInline
-                                className="w-full aspect-[16/10] object-cover"
+                              <EditorialVideoPlayer
+                                src={localMediaUrlMapRef.current.get(active.url) || resolveMediaUrl(active.url)}
+                                defaultMuted
+                                className="w-full"
+                                videoClassName="w-full aspect-[16/10] object-cover"
                               />
                               <button
                                 type="button"
@@ -1946,7 +1947,10 @@ export default function InlinePostComposer({
                               key={`${m.url}-${idx}`}
                               className="relative -mx-4 w-[calc(100%+2rem)]"
                             >
-                              <AmbientMediaFrame kind="video" src={m.url} />
+                              <AmbientMediaFrame
+                                kind="video"
+                                src={localMediaUrlMapRef.current.get(m.url) || resolveMediaUrl(m.url)}
+                              />
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1965,12 +1969,12 @@ export default function InlinePostComposer({
                               key={`${m.url}-${idx}`}
                               className={`relative rounded-xl overflow-hidden border border-stone-200 dark:border-stone-800 bg-zinc-900 flex items-center justify-center ${spanClass}`}
                             >
-                              <video
-                                src={m.url}
-                                controls
-                                muted
-                                playsInline
-                                className="w-full h-full object-contain"
+                              <EditorialVideoPlayer
+                                src={localMediaUrlMapRef.current.get(m.url) || resolveMediaUrl(m.url)}
+                                defaultMuted
+                                compact
+                                className="w-full h-full"
+                                videoClassName="w-full h-full object-contain"
                               />
                               <button
                                 type="button"
