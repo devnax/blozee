@@ -16,6 +16,7 @@ interface EditorialVideoPlayerProps {
   className?: string;
   videoClassName?: string;
   defaultMuted?: boolean;
+  autoPlayOnVisible?: boolean;
   compact?: boolean;
   onVideoLoadedData?: (el: HTMLVideoElement) => void;
 }
@@ -35,6 +36,7 @@ export default function EditorialVideoPlayer({
   className = '',
   videoClassName = 'w-full max-h-[420px] sm:max-h-[480px] object-contain',
   defaultMuted = false,
+  autoPlayOnVisible = true,
   compact = false,
   onVideoLoadedData,
 }: EditorialVideoPlayerProps) {
@@ -44,6 +46,8 @@ export default function EditorialVideoPlayer({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const userPausedRef = useRef(false);
+  const userUnmutedRef = useRef(false);
 
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(defaultMuted);
@@ -59,7 +63,40 @@ export default function EditorialVideoPlayer({
     setCurrentTime(0);
     setDuration(0);
     setHasError(false);
+    userPausedRef.current = false;
   }, [resolvedSrc]);
+
+  useEffect(() => {
+    if (!autoPlayOnVisible) return;
+    const container = containerRef.current;
+    const video = videoRef.current;
+    if (!container || !video || typeof IntersectionObserver === 'undefined') return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.55) {
+          if (!userPausedRef.current && video.paused) {
+            void video.play().catch(() => {
+              // Browsers block unmuted autoplay before user interaction; fall back to muted
+              if (!userUnmutedRef.current) {
+                video.muted = true;
+                setMuted(true);
+                void video.play().catch(() => {});
+              }
+            });
+          }
+        } else if (!video.paused) {
+          video.pause();
+        }
+      },
+      { threshold: [0, 0.55] }
+    );
+
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [autoPlayOnVisible, resolvedSrc]);
 
   useEffect(() => {
     const handleFsChange = () => {
@@ -73,8 +110,10 @@ export default function EditorialVideoPlayer({
     const el = videoRef.current;
     if (!el) return;
     if (el.paused || el.ended) {
+      userPausedRef.current = false;
       void el.play().catch(() => {});
     } else {
+      userPausedRef.current = true;
       el.pause();
     }
   }, []);
@@ -84,6 +123,7 @@ export default function EditorialVideoPlayer({
     if (!el) return;
     const next = !el.muted;
     el.muted = next;
+    userUnmutedRef.current = !next;
     setMuted(next);
   }, []);
 
