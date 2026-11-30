@@ -47,7 +47,8 @@ export default function EditorialVideoPlayer({
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const userPausedRef = useRef(false);
-  const userUnmutedRef = useRef(false);
+  const userManuallyMutedRef = useRef(defaultMuted);
+  const autoMutedRef = useRef(false);
 
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(defaultMuted);
@@ -67,6 +68,22 @@ export default function EditorialVideoPlayer({
   }, [resolvedSrc]);
 
   useEffect(() => {
+    const handleUnlockAudio = () => {
+      const el = videoRef.current;
+      if (!el || !autoMutedRef.current || userManuallyMutedRef.current) return;
+      el.muted = false;
+      autoMutedRef.current = false;
+      setMuted(false);
+    };
+    window.addEventListener('pointerdown', handleUnlockAudio, { passive: true });
+    window.addEventListener('keydown', handleUnlockAudio, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlockAudio);
+      window.removeEventListener('keydown', handleUnlockAudio);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!autoPlayOnVisible) return;
     const container = containerRef.current;
     const video = videoRef.current;
@@ -80,7 +97,8 @@ export default function EditorialVideoPlayer({
           if (!userPausedRef.current && video.paused) {
             void video.play().catch(() => {
               // Browsers block unmuted autoplay before user interaction; fall back to muted
-              if (!userUnmutedRef.current) {
+              if (!userManuallyMutedRef.current) {
+                autoMutedRef.current = true;
                 video.muted = true;
                 setMuted(true);
                 void video.play().catch(() => {});
@@ -109,6 +127,11 @@ export default function EditorialVideoPlayer({
   const togglePlay = useCallback(() => {
     const el = videoRef.current;
     if (!el) return;
+    if (autoMutedRef.current && !userManuallyMutedRef.current) {
+      el.muted = false;
+      autoMutedRef.current = false;
+      setMuted(false);
+    }
     if (el.paused || el.ended) {
       userPausedRef.current = false;
       void el.play().catch(() => {});
@@ -123,7 +146,8 @@ export default function EditorialVideoPlayer({
     if (!el) return;
     const next = !el.muted;
     el.muted = next;
-    userUnmutedRef.current = !next;
+    autoMutedRef.current = false;
+    userManuallyMutedRef.current = next;
     setMuted(next);
   }, []);
 
