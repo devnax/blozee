@@ -2,7 +2,6 @@
 
 import { usePathname } from 'next/navigation';
 import type { ReactNode } from 'react';
-import Footer from '@/components/Footer';
 import Navbar from '@/components/Navbar';
 
 export default function SiteShell({ children }: { children: ReactNode }) {
@@ -14,10 +13,9 @@ export default function SiteShell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen flex flex-col pb-14 md:pb-0">
+    <div className="min-h-screen flex flex-col pb-16 md:pb-0">
       <Navbar />
       <main className="flex-1">{children}</main>
-      <Footer />
     </div>
   );
 }

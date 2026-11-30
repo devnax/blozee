@@ -46,9 +46,9 @@ const GUEST_HISTORY_KEY = 'blozee_guest_activity_history_v1';
 
 const NAV_ITEMS = [
   { id: 'discover', label: 'Discover', href: '/', icon: Compass },
-  { id: 'following', label: 'Following', href: '/?tab=following', icon: Users },
-  { id: 'newest', label: 'Newest', href: '/?tab=newest', icon: Clock },
-  { id: 'trend', label: 'Trend', href: '/?tab=trend', icon: Flame },
+  { id: 'following', label: 'Following', href: '/following', icon: Users },
+  { id: 'newest', label: 'Newest', href: '/newest', icon: Clock },
+  { id: 'trend', label: 'Trend', href: '/trend', icon: Flame },
 ] as const;
 
 function readGuestHistory(): UserActivityItem[] {
@@ -78,8 +78,13 @@ function useActiveNavTab(searchOpen: boolean) {
   const tab = searchParams.get('tab');
   const sort = searchParams.get('sort');
 
+  if (searchOpen) return null;
+  if (pathname === '/following') return 'following';
+  if (pathname === '/newest') return 'newest';
+  if (pathname === '/trend') return 'trend';
+
   const isHome = pathname === '/';
-  if (!isHome || searchOpen) return null;
+  if (!isHome) return null;
   if (tab === 'following' || sort === 'following') return 'following';
   if (tab === 'newest' || tab === 'latest' || sort === 'latest') return 'newest';
   if (tab === 'trend' || sort === 'trending') return 'trend';
@@ -98,56 +103,59 @@ function CenterNavIcons({
   return (
     <nav
       aria-label="Primary navigation"
-      className="hidden md:flex items-center justify-center gap-1"
+      className="hidden md:flex items-center justify-center gap-1 h-full"
     >
       {NAV_ITEMS.map((item) => {
         const Icon = item.icon;
         const selected = activeTab === item.id;
         return (
-          <Link
-            key={item.id}
-            href={item.href}
-            title={item.label}
-            aria-label={item.label}
-            aria-current={selected ? 'page' : undefined}
-            className={`relative w-14 lg:w-16 h-10 inline-flex items-center justify-center rounded-xl transition-colors ${
-              selected
-                ? 'text-[#9a3412] dark:text-[#ea8c55]'
-                : 'text-stone-500 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70'
-            }`}
-          >
-            <Icon className="w-[19px] h-[19px]" />
+          <div key={item.id} className="relative h-full flex items-center">
+            <Link
+              href={item.href}
+              title={item.label}
+              aria-label={item.label}
+              aria-current={selected ? 'page' : undefined}
+              className={`w-14 lg:w-16 h-10 inline-flex items-center justify-center rounded-xl transition-colors ${
+                selected
+                  ? 'text-[#9a3412] dark:text-[#ea8c55]'
+                  : 'text-stone-500 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70'
+              }`}
+            >
+              <Icon className="w-[19px] h-[19px]" />
+            </Link>
             {selected && (
               <span
                 aria-hidden="true"
-                className="absolute -bottom-1 left-2.5 right-2.5 h-0.5 rounded-full bg-[#9a3412] dark:bg-[#ea8c55]"
+                className="absolute bottom-0 left-2 right-2 h-0.5 rounded-t-full bg-[#9a3412] dark:bg-[#ea8c55]"
               />
             )}
-          </Link>
+          </div>
         );
       })}
 
-      <button
-        type="button"
-        onClick={onToggleSearch}
-        title="Search"
-        aria-label="Search"
-        aria-expanded={searchOpen}
-        aria-haspopup="dialog"
-        className={`relative w-14 lg:w-16 h-10 inline-flex items-center justify-center rounded-xl transition-colors ${
-          searchOpen
-            ? 'text-[#9a3412] dark:text-[#ea8c55] bg-[#9a3412]/10 dark:bg-[#ea8c55]/15'
-            : 'text-stone-500 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70'
-        }`}
-      >
-        <Search className="w-[19px] h-[19px]" />
+      <div className="relative h-full flex items-center">
+        <button
+          type="button"
+          onClick={onToggleSearch}
+          title="Search"
+          aria-label="Search"
+          aria-expanded={searchOpen}
+          aria-haspopup="dialog"
+          className={`w-14 lg:w-16 h-10 inline-flex items-center justify-center rounded-xl transition-colors ${
+            searchOpen
+              ? 'text-[#9a3412] dark:text-[#ea8c55] bg-[#9a3412]/10 dark:bg-[#ea8c55]/15'
+              : 'text-stone-500 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70'
+          }`}
+        >
+          <Search className="w-[19px] h-[19px]" />
+        </button>
         {searchOpen && (
           <span
             aria-hidden="true"
-            className="absolute -bottom-1 left-2.5 right-2.5 h-0.5 rounded-full bg-[#9a3412] dark:bg-[#ea8c55]"
+            className="absolute bottom-0 left-2 right-2 h-0.5 rounded-t-full bg-[#9a3412] dark:bg-[#ea8c55]"
           />
         )}
-      </button>
+      </div>
     </nav>
   );
 }
@@ -164,7 +172,7 @@ function MobileBottomNavIcons({
   return (
     <nav
       aria-label="Mobile navigation"
-      className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 border-t border-stone-200 dark:border-stone-800 bg-white/95 dark:bg-[#161922]/95 backdrop-blur-md px-2 grid grid-cols-5 items-center"
+      className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 border-t border-stone-200 dark:border-stone-800 bg-white/95 dark:bg-[#161922]/95 backdrop-blur-md px-2 grid grid-cols-5 items-center"
     >
       {NAV_ITEMS.map((item) => {
         const Icon = item.icon;
@@ -234,15 +242,23 @@ function SearchPopoverContent({
 
   const loadActivities = useCallback(async () => {
     if (!user) {
-      setActivities(readGuestHistory());
+      setActivities(
+        readGuestHistory().filter(
+          (item) => item.type === 'search' && item.queryText.trim().length > 0
+        )
+      );
       return;
     }
     setLoadingHistory(true);
     try {
-      const res = await apiFetch('/api/activities?limit=15');
+      const res = await apiFetch('/api/activities?limit=25');
       if (res.ok) {
         const data = (await res.json()) as { activities?: UserActivityItem[] };
-        setActivities(data.activities || []);
+        setActivities(
+          (data.activities || []).filter(
+            (item) => item.type === 'search' && item.queryText.trim().length > 0
+          )
+        );
       }
     } catch {
       // ignore transient error
@@ -552,7 +568,7 @@ function SearchPopoverContent({
                 <div className="px-2.5 py-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
                   <span className="inline-flex items-center gap-1.5">
                     <History className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55]" />
-                    <span>Recent Activity &amp; History</span>
+                    <span>Recent Searches</span>
                   </span>
                   {activities.length > 0 && (
                     <button
@@ -579,73 +595,50 @@ function SearchPopoverContent({
                   <div className="py-8 px-4 text-center space-y-1.5">
                     <History className="w-6 h-6 text-stone-400 mx-auto" />
                     <p className="text-sm font-medium text-stone-700 dark:text-stone-300">
-                      No recent activity yet
+                      No recent searches yet
                     </p>
                     <p className="text-xs text-stone-500 dark:text-stone-400">
-                      Your past searches and visited posts will appear here.
+                      Your past searches will appear here.
                     </p>
                   </div>
                 ) : (
                   <div className="divide-y divide-stone-100 dark:divide-stone-800/80">
-                    {activities.map((activity) => {
-                      const isSearch = activity.type === 'search' && activity.queryText;
-                      return (
-                        <div
-                          key={activity.id}
-                          className="flex items-center justify-between gap-2 px-2 py-2 rounded-xl hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors group"
+                    {activities.map((activity) => (
+                      <div
+                        key={activity.id}
+                        className="flex items-center justify-between gap-2 px-2 py-2 rounded-xl hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors group"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuery(activity.queryText);
+                            inputRef.current?.focus();
+                          }}
+                          className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
                         >
-                          {isSearch ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setQuery(activity.queryText);
-                                inputRef.current?.focus();
-                              }}
-                              className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
-                            >
-                              <span className="w-8 h-8 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-500 dark:text-stone-400 inline-flex items-center justify-center shrink-0">
-                                <Search className="w-3.5 h-3.5" />
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <p className="text-sm font-medium text-stone-900 dark:text-stone-100 truncate group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55]">
-                                  {activity.queryText}
-                                </p>
-                                <p className="text-[11px] text-stone-400 dark:text-stone-500">
-                                  Searched · {formatRelativeTime(activity.createdAt)}
-                                </p>
-                              </div>
-                            </button>
-                          ) : (
-                            <Link
-                              href={activity.targetUrl || '/'}
-                              onClick={onClose}
-                              className="flex items-center gap-2.5 min-w-0 flex-1"
-                            >
-                              <span className="w-8 h-8 rounded-full bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55] inline-flex items-center justify-center shrink-0">
-                                <Eye className="w-3.5 h-3.5" />
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <p className="text-sm font-medium text-stone-900 dark:text-stone-100 truncate group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55]">
-                                  {activity.targetTitle || activity.targetUrl}
-                                </p>
-                                <p className="text-[11px] text-stone-400 dark:text-stone-500">
-                                  Viewed · {formatRelativeTime(activity.createdAt)}
-                                </p>
-                              </div>
-                            </Link>
-                          )}
+                          <span className="w-8 h-8 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-500 dark:text-stone-400 inline-flex items-center justify-center shrink-0">
+                            <Search className="w-3.5 h-3.5" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium text-stone-900 dark:text-stone-100 truncate group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55]">
+                              {activity.queryText}
+                            </p>
+                            <p className="text-[11px] text-stone-400 dark:text-stone-500">
+                              Searched · {formatRelativeTime(activity.createdAt)}
+                            </p>
+                          </div>
+                        </button>
 
-                          <button
-                            type="button"
-                            onClick={() => void handleRemoveActivity(activity.id)}
-                            aria-label="Remove from history"
-                            className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-200/70 dark:hover:bg-stone-700/70 shrink-0"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      );
-                    })}
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveActivity(activity.id)}
+                          aria-label="Remove from history"
+                          className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-200/70 dark:hover:bg-stone-700/70 shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
                   </div>
                 )}
               </>
@@ -717,7 +710,7 @@ export default function Navbar() {
   return (
     <>
       <header className="sticky top-0 z-40 border-b border-stone-200 dark:border-stone-800/90 bg-white/95 dark:bg-[#161922]/95 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-12 flex items-center justify-between gap-2 sm:gap-4 relative">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4 relative">
           {/* Left: Social B Icon Logo */}
           <Link
             href="/"
@@ -918,15 +911,6 @@ export default function Navbar() {
               </div>
             ) : (
               <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-sm"
-                  onClick={toggleTheme}
-                  aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-                >
-                  {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-                </Button>
                 <Button asChild size="sm">
                   <Link href="/auth?mode=login">Login</Link>
                 </Button>

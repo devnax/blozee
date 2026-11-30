@@ -4,8 +4,10 @@ import {
   Bookmark,
   CalendarClock,
   Check,
+  Copy,
   Edit3,
   ExternalLink,
+  Flag,
   Heart,
   Loader2,
   Lock,
@@ -19,6 +21,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
+import AmbientMediaFrame from '@/components/AmbientMediaFrame';
 import JobApplicationDialog from '@/components/JobApplicationDialog';
 import PostTemplateRenderer, {
   hasRenderableTemplateContent,
@@ -102,6 +105,7 @@ interface FeedPostCardProps {
   editHref?: string;
   onEdit?: (post: BlogPost) => void;
   onDelete?: (post: BlogPost) => void;
+  onReport?: (post: BlogPost) => void;
   onSelectTag?: (tag: string) => void;
   onToggleLike: (post: BlogPost) => void;
   onToggleSave: (post: BlogPost) => void;
@@ -165,6 +169,7 @@ export default function FeedPostCard({
   editHref,
   onEdit,
   onDelete,
+  onReport,
   onSelectTag,
   onToggleLike,
   onToggleSave,
@@ -175,8 +180,21 @@ export default function FeedPostCard({
   const isOwnPost = viewerId === post.authorId;
   const [applicantsOpen, setApplicantsOpen] = useState(false);
   const [expandedContent, setExpandedContent] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const postUrl = getPostPath(post);
+
+  const handleCopyLink = async () => {
+    try {
+      const fullUrl =
+        typeof window !== 'undefined' ? `${window.location.origin}${postUrl}` : postUrl;
+      await navigator.clipboard.writeText(fullUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 1500);
+    } catch {
+      // Ignore clipboard restriction
+    }
+  };
   const embedded = post.repostOfId && post.repostedPost ? post.repostedPost : null;
   const embeddedUrl = embedded
     ? getPostPath({ id: embedded.id, slug: embedded.slug })
@@ -207,7 +225,7 @@ export default function FeedPostCard({
   const repostCommentary = embedded ? post.subtitle.trim() : '';
 
   return (
-    <article className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] shadow-2xs overflow-hidden">
+    <article className="rounded-none sm:rounded-xl border-x-0 border-t-0 border-b sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] shadow-2xs overflow-hidden">
       {/* Header */}
       <div className="px-5 pt-4 pb-3 flex items-start justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -293,86 +311,103 @@ export default function FeedPostCard({
           </div>
         </div>
 
-        {!isOwnPost ? (
-          <Button
-            type="button"
-            variant={post.authorFollowedByMe ? 'secondary' : 'outline'}
-            size="xs"
-            disabled={busyFollow}
-            onClick={() => onToggleFollow(post.authorId)}
-            className={
-              post.authorFollowedByMe
-                ? 'h-8 px-3 font-semibold'
-                : 'h-8 px-3 font-semibold border-[#9a3412]/30 dark:border-[#ea8c55]/40 text-[#9a3412] dark:text-[#ea8c55] hover:bg-[#9a3412]/5 dark:hover:bg-[#ea8c55]/10'
-            }
-          >
-            {busyFollow ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : post.authorFollowedByMe ? (
-              <Check className="w-3.5 h-3.5" />
-            ) : (
-              <UserPlus className="w-3.5 h-3.5" />
-            )}
-            <span>{post.authorFollowedByMe ? 'Following' : 'Follow'}</span>
-          </Button>
-        ) : (
-          (onEdit || editHref || onDelete || postType === 'job') && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Post options"
-                  className="text-stone-500 hover:text-stone-950 dark:text-stone-400 dark:hover:text-stone-50 shrink-0"
-                >
-                  <MoreHorizontal className="w-4 h-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44">
-                {onEdit ? (
-                  <DropdownMenuItem onClick={() => onEdit(post)}>
-                    <Edit3 className="w-3.5 h-3.5 mr-2" />
-                    <span>Edit</span>
-                  </DropdownMenuItem>
-                ) : (
-                  editHref && (
-                    <DropdownMenuItem asChild>
-                      <Link href={editHref}>
-                        <Edit3 className="w-3.5 h-3.5 mr-2" />
-                        <span>Edit</span>
-                      </Link>
-                    </DropdownMenuItem>
-                  )
-                )}
-                {postType === 'job' && (
-                  <DropdownMenuItem onClick={() => setApplicantsOpen(true)}>
-                    <Users className="w-3.5 h-3.5 mr-2" />
-                    <span>Applications</span>
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem asChild>
-                  <Link href={postUrl}>
-                    <ExternalLink className="w-3.5 h-3.5 mr-2" />
-                    <span>View Post</span>
-                  </Link>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Post options"
+                className="text-stone-500 hover:text-stone-950 dark:text-stone-400 dark:hover:text-stone-50 shrink-0"
+              >
+                <MoreHorizontal className="w-4 h-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              {isOwnPost && onEdit ? (
+                <DropdownMenuItem onClick={() => onEdit(post)}>
+                  <Edit3 className="w-3.5 h-3.5 mr-2" />
+                  <span>Edit</span>
                 </DropdownMenuItem>
-                {onDelete && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onClick={() => onDelete(post)}
-                      className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
-                    >
-                      <Trash2 className="w-3.5 h-3.5 mr-2" />
-                      <span>Delete</span>
-                    </DropdownMenuItem>
-                  </>
+              ) : (
+                isOwnPost &&
+                editHref && (
+                  <DropdownMenuItem asChild>
+                    <Link href={editHref}>
+                      <Edit3 className="w-3.5 h-3.5 mr-2" />
+                      <span>Edit</span>
+                    </Link>
+                  </DropdownMenuItem>
+                )
+              )}
+              {isOwnPost && postType === 'job' && (
+                <DropdownMenuItem onClick={() => setApplicantsOpen(true)}>
+                  <Users className="w-3.5 h-3.5 mr-2" />
+                  <span>Applications</span>
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem asChild>
+                <Link href={postUrl}>
+                  <ExternalLink className="w-3.5 h-3.5 mr-2" />
+                  <span>View Post</span>
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void handleCopyLink()}>
+                {copiedLink ? (
+                  <Check className="w-3.5 h-3.5 mr-2 text-emerald-600" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 mr-2" />
                 )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )
-        )}
+                <span>{copiedLink ? 'Copied!' : 'Copy Link'}</span>
+              </DropdownMenuItem>
+              {!isOwnPost && (
+                <>
+                  <DropdownMenuItem onClick={() => onToggleSave(post)}>
+                    <Bookmark className="w-3.5 h-3.5 mr-2" />
+                    <span>{post.savedByMe ? 'Unsave Post' : 'Save Post'}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => onToggleFollow(post.authorId)}>
+                    {post.authorFollowedByMe ? (
+                      <UserCheck className="w-3.5 h-3.5 mr-2" />
+                    ) : (
+                      <UserPlus className="w-3.5 h-3.5 mr-2" />
+                    )}
+                    <span>
+                      {post.authorFollowedByMe
+                        ? `Unfollow ${post.authorName.split(' ')[0]}`
+                        : `Follow ${post.authorName.split(' ')[0]}`}
+                    </span>
+                  </DropdownMenuItem>
+                  {onReport && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        onClick={() => onReport(post)}
+                        className="text-amber-700 dark:text-amber-400"
+                      >
+                        <Flag className="w-3.5 h-3.5 mr-2" />
+                        <span>Report</span>
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </>
+              )}
+              {isOwnPost && onDelete && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={() => onDelete(post)}
+                    className="text-red-600 dark:text-red-400 focus:text-red-600 dark:focus:text-red-400"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 mr-2" />
+                    <span>Delete</span>
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
 
       {/* FB-Style Repost Body + Embedded Original Post */}
@@ -652,20 +687,20 @@ export default function FeedPostCard({
               courseLessons={post.courseLessons}
               pollResults={post.pollResults ?? null}
               isAuthor={isOwnPost}
+              jobAppliedByMe={post.jobAppliedByMe}
               onPollVoted={(nextSummary) => onPollVoted?.(post.id, nextSummary)}
             />
           )}
 
           {showOuterCover && (
-            <Link
-              href={postUrl}
-              className="block aspect-[16/9] border-y border-stone-200/80 dark:border-stone-800 overflow-hidden group"
-            >
-              <SafeImage
+            <Link href={postUrl} className="block group">
+              <AmbientMediaFrame
+                kind="image"
                 src={post.coverImage}
-                alt={post.title}
+                alt={post.title || 'Post cover'}
                 fallbackLabel={post.title}
-                className="w-full h-full object-cover group-hover:scale-[1.015] transition-transform duration-300"
+                fullWidthOnMobile
+                className="sm:rounded-none sm:border-x-0"
               />
             </Link>
           )}

@@ -313,6 +313,7 @@ export interface BlogPost {
   likedByMe?: boolean;
   savedByMe?: boolean;
   repostedByMe?: boolean;
+  jobAppliedByMe?: boolean;
   repostedAt?: string;
   publishedAt: string;
   createdAt: string;

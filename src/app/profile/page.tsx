@@ -357,7 +357,7 @@ function ProfileContent() {
   const engagementRate = summary?.engagementRate ?? 0;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+    <div className="max-w-7xl mx-auto px-0 sm:px-6 py-0 sm:py-6">
       <div className="flex flex-col lg:flex-row items-start gap-6">
         {/* LEFT FIXED/STICKY COLUMN: User Profile Card */}
         <aside className="w-full lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20">
@@ -523,7 +523,7 @@ function ProfileContent() {
         </aside>
 
         {/* CENTER COLUMN: New Post Card + User's Posts / Active View */}
-        <main className="flex-1 min-w-0 w-full space-y-5">
+        <main className="flex-1 min-w-0 w-full space-y-0 sm:space-y-5">
           {/* Mobile/Tablet Section Tabs (Desktop uses Right Menu List) */}
           <div
             role="tablist"
@@ -660,76 +660,22 @@ function ProfileContent() {
                       </Link>
                     </div>
                   ) : (
-                    <div className="space-y-3">
+                    <div className="space-y-5">
                       {repostedPosts.map((post) => (
-                        <article
+                        <FeedPostCard
                           key={post.id}
-                          className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-stone-50/70 dark:bg-[#101216]/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                        >
-                          <div className="flex items-center gap-4 min-w-0 flex-1">
-                            {post.coverImage && (
-                              <Link
-                                href={`/post/${post.slug || post.id}`}
-                                className="w-24 h-16 rounded-lg overflow-hidden border border-stone-200/80 dark:border-stone-800 shrink-0 hidden sm:block"
-                              >
-                                <SafeImage
-                                  src={post.coverImage}
-                                  alt={post.title}
-                                  fallbackLabel={post.title}
-                                  className="w-full h-full object-cover"
-                                />
-                              </Link>
-                            )}
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-2 text-xs text-stone-500 dark:text-stone-400 mb-1">
-                                <span className="inline-flex items-center gap-1 font-medium text-[#9a3412] dark:text-[#ea8c55]">
-                                  <Repeat2 className="w-3.5 h-3.5" />
-                                  Reposted
-                                </span>
-                                <span aria-hidden="true">·</span>
-                                <Link
-                                  href={getUserProfilePath({
-                                    id: post.authorId,
-                                    username: post.authorUsername,
-                                  })}
-                                  className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] hover:underline"
-                                >
-                                  {post.authorName}
-                                </Link>
-                                <span aria-hidden="true">·</span>
-                                <span className="tabular-nums">
-                                  {post.readingTimeMinutes} min read
-                                </span>
-                              </div>
-                              <Link
-                                href={`/post/${post.slug || post.id}`}
-                                className="font-display text-base sm:text-lg font-semibold text-stone-950 dark:text-stone-50 hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors block truncate"
-                              >
-                                {post.title}
-                              </Link>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <Link
-                              href={`/post/${post.slug || post.id}`}
-                              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1e222d] text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
-                            >
-                              Read
-                            </Link>
-                            <button
-                              type="button"
-                              disabled={busyRepostId === post.id}
-                              onClick={() => void handleRemoveRepost(post.id)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1e222d] text-stone-600 dark:text-stone-300 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-60"
-                            >
-                              {busyRepostId === post.id && (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              )}
-                              <span>Remove</span>
-                            </button>
-                          </div>
-                        </article>
+                          post={post}
+                          viewerId={user.id}
+                          busyLike={busyLikeId === post.id}
+                          busySave={busySaveId === post.id}
+                          onEdit={(p) => handleStartEdit(p)}
+                          onDelete={(p) => setPostToDelete(p)}
+                          onToggleLike={(p) => void handleToggleLikePost(p)}
+                          onToggleSave={(p) => void handleToggleSavePost(p)}
+                          onOpenRepost={(p) => setRepostTarget(p)}
+                          onToggleFollow={() => {}}
+                          onPollVoted={handlePollVoted}
+                        />
                       ))}
                     </div>
                   )}
@@ -833,63 +779,22 @@ function ProfileContent() {
                       </Link>
                     </div>
                   ) : (
-                    <div className="space-y-3">
+                    <div className="space-y-5">
                       {savedPosts.map((post) => (
-                        <article
+                        <FeedPostCard
                           key={post.id}
-                          className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-stone-50/70 dark:bg-[#101216]/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                        >
-                          <div className="flex items-center gap-4 min-w-0 flex-1">
-                            {post.coverImage && (
-                              <Link
-                                href={`/post/${post.slug || post.id}`}
-                                className="w-24 h-16 rounded-lg overflow-hidden border border-stone-200/80 dark:border-stone-800 shrink-0 hidden sm:block"
-                              >
-                                <SafeImage
-                                  src={post.coverImage}
-                                  alt={post.title}
-                                  fallbackLabel={post.title}
-                                  className="w-full h-full object-cover"
-                                />
-                              </Link>
-                            )}
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400 mb-1">
-                                <span>{post.authorName}</span>
-                                <span aria-hidden="true">·</span>
-                                <span className="tabular-nums">
-                                  {post.readingTimeMinutes} min read
-                                </span>
-                              </div>
-                              <Link
-                                href={`/post/${post.slug || post.id}`}
-                                className="font-display text-base sm:text-lg font-semibold text-stone-950 dark:text-stone-50 hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors block truncate"
-                              >
-                                {post.title}
-                              </Link>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <Link
-                              href={`/post/${post.slug || post.id}`}
-                              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1e222d] text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
-                            >
-                              Read
-                            </Link>
-                            <button
-                              type="button"
-                              disabled={busySaveId === post.id}
-                              onClick={() => void handleUnsave(post.id)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1e222d] text-stone-600 dark:text-stone-300 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-60"
-                            >
-                              {busySaveId === post.id && (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              )}
-                              <span>Remove</span>
-                            </button>
-                          </div>
-                        </article>
+                          post={post}
+                          viewerId={user.id}
+                          busyLike={busyLikeId === post.id}
+                          busySave={busySaveId === post.id}
+                          onEdit={(p) => handleStartEdit(p)}
+                          onDelete={(p) => setPostToDelete(p)}
+                          onToggleLike={(p) => void handleToggleLikePost(p)}
+                          onToggleSave={(p) => void handleToggleSavePost(p)}
+                          onOpenRepost={(p) => setRepostTarget(p)}
+                          onToggleFollow={() => {}}
+                          onPollVoted={handlePollVoted}
+                        />
                       ))}
                     </div>
                   )}
@@ -916,63 +821,22 @@ function ProfileContent() {
                       </Link>
                     </div>
                   ) : (
-                    <div className="space-y-3">
+                    <div className="space-y-5">
                       {likedPosts.map((post) => (
-                        <article
+                        <FeedPostCard
                           key={post.id}
-                          className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-stone-50/70 dark:bg-[#101216]/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                        >
-                          <div className="flex items-center gap-4 min-w-0 flex-1">
-                            {post.coverImage && (
-                              <Link
-                                href={`/post/${post.slug || post.id}`}
-                                className="w-24 h-16 rounded-lg overflow-hidden border border-stone-200/80 dark:border-stone-800 shrink-0 hidden sm:block"
-                              >
-                                <SafeImage
-                                  src={post.coverImage}
-                                  alt={post.title}
-                                  fallbackLabel={post.title}
-                                  className="w-full h-full object-cover"
-                                />
-                              </Link>
-                            )}
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400 mb-1">
-                                <span>{post.authorName}</span>
-                                <span aria-hidden="true">·</span>
-                                <span className="tabular-nums">
-                                  {post.likesCount.toLocaleString()} likes
-                                </span>
-                              </div>
-                              <Link
-                                href={`/post/${post.slug || post.id}`}
-                                className="font-display text-base sm:text-lg font-semibold text-stone-950 dark:text-stone-50 hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors block truncate"
-                              >
-                                {post.title}
-                              </Link>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <Link
-                              href={`/post/${post.slug || post.id}`}
-                              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1e222d] text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
-                            >
-                              Read
-                            </Link>
-                            <button
-                              type="button"
-                              disabled={busyLikeId === post.id}
-                              onClick={() => void handleUnlike(post.id)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1e222d] text-stone-600 dark:text-stone-300 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-60"
-                            >
-                              {busyLikeId === post.id && (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              )}
-                              <span>Unlike</span>
-                            </button>
-                          </div>
-                        </article>
+                          post={post}
+                          viewerId={user.id}
+                          busyLike={busyLikeId === post.id}
+                          busySave={busySaveId === post.id}
+                          onEdit={(p) => handleStartEdit(p)}
+                          onDelete={(p) => setPostToDelete(p)}
+                          onToggleLike={(p) => void handleToggleLikePost(p)}
+                          onToggleSave={(p) => void handleToggleSavePost(p)}
+                          onOpenRepost={(p) => setRepostTarget(p)}
+                          onToggleFollow={() => {}}
+                          onPollVoted={handlePollVoted}
+                        />
                       ))}
                     </div>
                   )}

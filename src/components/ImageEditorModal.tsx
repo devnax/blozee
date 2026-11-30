@@ -550,11 +550,11 @@ export default function ImageEditorModal({
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   dragModeRef.current = {
-                    type: 'pan',
+                    type: 'crop-handle',
+                    handle: 'move',
                     startX: e.clientX,
                     startY: e.clientY,
-                    origPanX: pan.x,
-                    origPanY: pan.y,
+                    origRect: cropRect,
                   };
                   setIsDragging(true);
                 }}
@@ -565,7 +565,7 @@ export default function ImageEditorModal({
                   height: `${cropRect.h * 100}%`,
                   boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.58)',
                 }}
-                className="absolute border border-white/90"
+                className="absolute border border-white/90 cursor-move"
               >
                 {/* Rule of Thirds Grid */}
                 <div
@@ -608,7 +608,7 @@ export default function ImageEditorModal({
 
               {/* Subtle HUD Pill */}
               <div className="pointer-events-none absolute bottom-2.5 left-3 px-2 py-0.5 rounded-full bg-black/60 text-white/90 text-[11px] font-medium backdrop-blur-xs">
-                Drag to pan · Scroll to zoom ({Math.round(zoom * 100)}%)
+                Drag box to move · Scroll to zoom ({Math.round(zoom * 100)}%)
               </div>
             </>
           )}

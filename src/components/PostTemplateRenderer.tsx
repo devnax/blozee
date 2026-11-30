@@ -39,6 +39,7 @@ import {
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
+import AmbientMediaFrame from '@/components/AmbientMediaFrame';
 import JobApplicationDialog from '@/components/JobApplicationDialog';
 import SafeImage from '@/components/SafeImage';
 import {
@@ -76,6 +77,7 @@ interface PostTemplateRendererProps {
   compact?: boolean;
   interactive?: boolean;
   isAuthor?: boolean;
+  jobAppliedByMe?: boolean;
   onPollVoted?: (nextSummary: PollVoteSummary) => void;
 }
 
@@ -825,11 +827,13 @@ export function ProductCarouselBlock({
   };
 
   return (
-    <div className={`relative group ${compact ? '' : 'mx-5 mb-4'}`}>
+    <div className={`relative group ${compact ? '' : 'mx-0 mb-0'}`}>
       <div
         ref={scrollRef}
         onScroll={updateScrollButtons}
-        className="flex gap-3 overflow-x-auto scroll-smooth snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className={`flex overflow-x-auto scroll-smooth snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+          isSingle ? '' : 'gap-3'
+        }`}
       >
         {products.map((item, i) => {
           const safeLink = item.productUrl
@@ -1099,13 +1103,15 @@ function MediaGalleryBlock({
     layout === 'stack' || media.length === 1
       ? 'grid-cols-1'
       : layout === 'columns'
-        ? 'grid-cols-2 sm:grid-cols-3'
+        ? media.length === 2
+          ? 'grid-cols-2'
+          : 'grid-cols-2 sm:grid-cols-3'
         : layout === 'featured'
           ? 'grid-cols-6'
           : 'grid-cols-2';
 
   return (
-    <div className={`w-full grid gap-2 ${gridClass}`}>
+    <div className={`-mx-5 w-[calc(100%+2.5rem)] grid gap-1 ${gridClass}`}>
       {media.map((item, idx) => {
         const remaining = media.length - 1;
         let spanAndAspect = 'w-full aspect-[4/3]';
@@ -1136,31 +1142,48 @@ function MediaGalleryBlock({
           <div
             key={`${item.url}-${idx}`}
             onClick={(e) => e.stopPropagation()}
-            className={`rounded-xl overflow-hidden border border-stone-200 dark:border-stone-800 bg-black ${
-              layout === 'featured'
-                ? isFullRow
-                  ? 'col-span-6'
-                  : remaining === 3
+            className={
+              media.length === 1
+                ? '-mx-5 w-[calc(100%+2.5rem)]'
+                : layout === 'featured'
+                  ? isFullRow
+                    ? 'col-span-6'
+                    : remaining === 3
+                      ? 'col-span-2'
+                      : 'col-span-3'
+                  : isFullRow && media.length > 1
                     ? 'col-span-2'
-                    : 'col-span-3'
-                : isFullRow && media.length > 1
-                  ? 'col-span-2'
-                  : ''
-            }`}
+                    : ''
+            }
           >
-            <video
+            <AmbientMediaFrame
+              kind="video"
               src={item.url}
-              controls
-              playsInline
-              preload="metadata"
-              className="w-full max-h-[420px] object-contain"
+              caption={item.caption}
+              fullWidthOnMobile={media.length === 1}
             />
-            {item.caption && (
-              <p className="px-3 py-1.5 text-xs text-stone-300 bg-stone-950">
-                {item.caption}
-              </p>
-            )}
           </div>
+        ) : media.length === 1 ? (
+          <button
+            key={`${item.url}-${idx}`}
+            type="button"
+            disabled={!interactive}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onExpandImage(item.url, item.caption || '');
+            }}
+            className="-mx-5 w-[calc(100%+2.5rem)] block text-left"
+          >
+            <AmbientMediaFrame
+              kind="image"
+              src={item.url}
+              alt={item.caption || `Attachment ${idx + 1}`}
+              fallbackLabel={item.caption || 'Photo'}
+              caption={item.caption}
+              fullWidthOnMobile
+            />
+          </button>
         ) : (
           <button
             key={`${item.url}-${idx}`}
@@ -1171,16 +1194,27 @@ function MediaGalleryBlock({
               e.stopPropagation();
               onExpandImage(item.url, item.caption || '');
             }}
-            className={`relative overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-100 dark:bg-stone-900 group text-left ${spanAndAspect}`}
+            className={`relative overflow-hidden rounded-none bg-zinc-900 flex items-center justify-center group text-left ${spanAndAspect}`}
           >
+            <img
+              src={item.url}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="pointer-events-none absolute inset-0 w-full h-full object-cover scale-125 blur-xl opacity-75 saturate-150"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-black/15"
+            />
             <SafeImage
               src={item.url}
               alt={item.caption || `Attachment ${idx + 1}`}
               fallbackLabel={item.caption || 'Photo'}
-              className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+              className="relative z-10 w-full h-full object-contain group-hover:scale-[1.01] transition-transform duration-300"
             />
             {item.caption && (
-              <span className="absolute inset-x-0 bottom-0 px-3 py-1.5 bg-gradient-to-t from-black/75 to-transparent text-xs text-white truncate">
+              <span className="absolute inset-x-0 bottom-0 z-20 px-3 py-1.5 bg-gradient-to-t from-black/75 to-transparent text-xs text-white truncate">
                 {item.caption}
               </span>
             )}
@@ -1201,6 +1235,7 @@ export default function PostTemplateRenderer({
   compact = false,
   interactive = true,
   isAuthor = false,
+  jobAppliedByMe = false,
   onPollVoted,
 }: PostTemplateRendererProps) {
   const router = useRouter();
@@ -1212,6 +1247,11 @@ export default function PostTemplateRenderer({
   const [votingIdx, setVotingIdx] = useState<number | null>(null);
   const [pollError, setPollError] = useState('');
   const [jobApplyOpen, setJobApplyOpen] = useState(false);
+  const [hasApplied, setHasApplied] = useState(Boolean(jobAppliedByMe));
+
+  useEffect(() => {
+    setHasApplied(Boolean(jobAppliedByMe));
+  }, [jobAppliedByMe]);
   const [openLessonId, setOpenLessonId] = useState<string | number | null>(
     courseLessons[0]?.id ?? 0
   );
@@ -1438,7 +1478,12 @@ export default function PostTemplateRenderer({
               </div>
 
               {!isAuthor &&
-                (applyHref ? (
+                (hasApplied ? (
+                  <span className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 shrink-0">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Applied</span>
+                  </span>
+                ) : applyHref ? (
                   <a
                     href={applyHref}
                     target={job.applyUrl ? '_blank' : undefined}
@@ -1522,6 +1567,7 @@ export default function PostTemplateRenderer({
           company={job.company}
           isAuthor={isAuthor}
           onClose={() => setJobApplyOpen(false)}
+          onSubmitted={() => setHasApplied(true)}
         />
       </>
     );
@@ -1904,8 +1950,17 @@ export default function PostTemplateRenderer({
 
   if (!hasAnyBlock) return null;
 
+  const hasPaddedAttachments =
+    audios.length > 0 ||
+    documents.length > 0 ||
+    hasPoll ||
+    Boolean(chart) ||
+    Boolean(quiz) ||
+    qaItems.length > 0 ||
+    comparison.length >= 2;
+
   return (
-    <div className={compact ? 'space-y-2.5' : 'px-5 pb-3 space-y-3'}>
+    <div className={compact ? 'space-y-2.5' : 'space-y-3'}>
       {/* Photo & Video Grid */}
       {media.length > 0 && (
         <MediaGalleryBlock
@@ -1915,6 +1970,9 @@ export default function PostTemplateRenderer({
           onExpandImage={openLightbox}
         />
       )}
+
+      {hasPaddedAttachments && (
+        <div className={compact ? 'space-y-2.5' : 'px-5 pb-3 space-y-3'}>
 
       {/* Audio Players */}
       {audios.length > 0 && (
@@ -1981,6 +2039,8 @@ export default function PostTemplateRenderer({
       {/* Visual Comparison */}
       {comparison.length >= 2 && (
         <ComparisonBlock items={comparison} onExpandImage={openLightbox} />
+      )}
+        </div>
       )}
 
       {renderLightbox()}

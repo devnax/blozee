@@ -60,6 +60,7 @@ import {
   courseLessons,
   courseTopics,
   dailyPostStats,
+  jobApplications,
   notifications,
   postCharts,
   postComments,
@@ -1547,7 +1548,7 @@ async function applyViewerFlagsToPosts(
   const postIds = basePosts.map((p) => p.id);
   const authorIds = Array.from(new Set(basePosts.map((p) => p.authorId)));
 
-  const [likes, saves, reposts, follows] = await Promise.all([
+  const [likes, saves, reposts, follows, appliedJobs] = await Promise.all([
     db
       .select({ postId: postLikes.postId })
       .from(postLikes)
@@ -1566,18 +1567,29 @@ async function applyViewerFlagsToPosts(
       .where(
         and(eq(userFollows.followerId, viewerId), inArray(userFollows.followingId, authorIds))
       ),
+    db
+      .select({ postId: jobApplications.postId })
+      .from(jobApplications)
+      .where(
+        and(
+          eq(jobApplications.applicantId, viewerId),
+          inArray(jobApplications.postId, postIds)
+        )
+      ),
   ]);
 
   const likedSet = new Set(likes.map((l) => l.postId));
   const savedSet = new Set(saves.map((s) => s.postId));
   const repostedSet = new Set(reposts.map((r) => r.postId));
   const followedSet = new Set(follows.map((f) => f.followingId));
+  const appliedSet = new Set(appliedJobs.map((a) => a.postId));
 
   const flagged = basePosts.map((post) => ({
     ...post,
     likedByMe: likedSet.has(post.id),
     savedByMe: savedSet.has(post.id),
     repostedByMe: repostedSet.has(post.id),
+    jobAppliedByMe: appliedSet.has(post.id),
     authorFollowedByMe: followedSet.has(post.authorId),
   }));
 

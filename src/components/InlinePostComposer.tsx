@@ -8,7 +8,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
-  FileCode2,
   FileText,
   FileUp,
   Globe,
@@ -36,7 +35,11 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
+import AmbientMediaFrame from '@/components/AmbientMediaFrame';
 import ImageEditorModal from '@/components/ImageEditorModal';
+import LexicalPostEditor, {
+  type LexicalPostEditorHandle,
+} from '@/components/LexicalPostEditor';
 import { ProductCarouselBlock } from '@/components/PostTemplateRenderer';
 import {
   AlertDialog,
@@ -293,13 +296,27 @@ export default function InlinePostComposer({
   const [connections, setConnections] = useState<FollowConnectionUser[]>([]);
   const [connectionsLoaded, setConnectionsLoaded] = useState(false);
 
-  // Common post/product text input + mention autocomplete + markdown toggle
+  // Common post/product Lexical input + mention autocomplete
   const [bodyText, setBodyText] = useState('');
-  const [markdownMode, setMarkdownMode] = useState(false);
-  const [markdownPreview, setMarkdownPreview] = useState(false);
+  const [bodyHtml, setBodyHtml] = useState('');
+  const [bodyMarkdown, setBodyMarkdown] = useState('');
+  const [editorHydration, setEditorHydration] = useState<{
+    key: number;
+    content: string;
+    isHtml: boolean;
+  }>({ key: 0, content: '', isHtml: false });
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [topicTitle, setTopicTitle] = useState('');
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const lexicalEditorRef = useRef<LexicalPostEditorHandle>(null);
+
+  const [linkPreview, setLinkPreview] = useState<{
+    url: string;
+    domain: string;
+    title: string;
+    description: string;
+    image: string;
+  } | null>(null);
+  const [dismissedPreviewUrl, setDismissedPreviewUrl] = useState<string | null>(null);
 
   // Post template 9 attachment states (each builder toggles independently)
   const [mediaItems, setMediaItems] = useState<PostMediaItem[]>([]);
@@ -427,17 +444,20 @@ export default function InlinePostComposer({
       return {
         templateType: 'product',
         templateData: { products },
-        contentHtml: plainTextToParagraphHtml(bodyText),
+        contentHtml: bodyHtml || plainTextToParagraphHtml(bodyText),
         title: topicTitle.trim(),
         subtitle: '',
       };
     }
 
     if (template === 'jobs') {
-      const descriptionSource = bodyText.trim() || jobDraft.descriptionMarkdown;
-      const contentHtml = markdownMode
-        ? markdownToHtml(descriptionSource)
-        : plainTextToParagraphHtml(descriptionSource);
+      const descriptionSource =
+        bodyMarkdown.trim() || bodyText.trim() || jobDraft.descriptionMarkdown;
+      const contentHtml =
+        bodyHtml ||
+        (descriptionSource
+          ? markdownToHtml(descriptionSource)
+          : plainTextToParagraphHtml(jobDraft.subtitle || jobDraft.jobTitle));
       return {
         templateType: 'jobs',
         templateData: {
@@ -446,9 +466,7 @@ export default function InlinePostComposer({
             descriptionMarkdown: descriptionSource,
           },
         },
-        contentHtml:
-          contentHtml ||
-          plainTextToParagraphHtml(jobDraft.subtitle || jobDraft.jobTitle),
+        contentHtml,
         title: jobDraft.jobTitle.trim(),
         subtitle: jobDraft.subtitle?.trim() || jobDraft.company?.trim() || '',
       };
@@ -501,22 +519,21 @@ export default function InlinePostComposer({
     return {
       templateType: 'post',
       templateData: td,
-      contentHtml: markdownMode
-        ? markdownToHtml(bodyText)
-        : plainTextToParagraphHtml(bodyText),
+      contentHtml: bodyHtml || plainTextToParagraphHtml(bodyText),
       title: topicTitle.trim(),
       subtitle: '',
     };
   }, [
     articleMarkdown,
     audioItems,
+    bodyHtml,
+    bodyMarkdown,
     bodyText,
     chart,
     chartEnabled,
     comparisonItems,
     documents,
     jobDraft,
-    markdownMode,
     mediaItems,
     mediaLayout,
     pollEnabled,
@@ -555,29 +572,50 @@ export default function InlinePostComposer({
 
   const detectedHashtags = useMemo(() => extractHashtagsFromText(bodyText), [bodyText]);
 
-  const handleBodyTextChange = (val: string) => {
-    setBodyText(val);
-    const el = textareaRef.current;
-    if (el) {
-      el.style.height = 'auto';
-      const nextHeight = markdownMode ? Math.min(el.scrollHeight, 288) : el.scrollHeight;
-      el.style.height = `${nextHeight}px`;
+  const detectedUrl = useMemo(() => {
+    const match = bodyText.match(/https?:\/\/[^\s<>"')]+/i);
+    return match ? match[0].replace(/[.,!?;:]+$/, '') : null;
+  }, [bodyText]);
+
+  useEffect(() => {
+    if (!expanded || !detectedUrl || detectedUrl === dismissedPreviewUrl) {
+      if (!detectedUrl) setLinkPreview(null);
+      return;
     }
-    const cursor = textareaRef.current?.selectionStart ?? val.length;
-    const beforeCursor = val.slice(0, cursor);
-    const match = beforeCursor.match(/(?:^|\s)@([a-zA-Z0-9_-]{0,24})$/);
-    setMentionQuery(match ? match[1] : null);
-  };
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/link-preview?url=${encodeURIComponent(detectedUrl)}`
+        );
+        if (!res.ok || cancelled) return;
+        const data = (await res.json().catch(() => ({}))) as {
+          preview?: {
+            url: string;
+            domain: string;
+            title: string;
+            description: string;
+            image: string;
+          };
+        };
+        if (!cancelled && data.preview) {
+          setLinkPreview(data.preview);
+        }
+      } catch {
+        // Ignore link preview fetch errors
+      }
+    }, 500);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [detectedUrl, dismissedPreviewUrl, expanded]);
 
   const insertMention = (person: FollowConnectionUser) => {
     const handle = person.username || person.displayName.toLowerCase().replace(/[^a-z0-9]+/g, '');
-    const cursor = textareaRef.current?.selectionStart ?? bodyText.length;
-    const before = bodyText.slice(0, cursor);
-    const after = bodyText.slice(cursor);
-    const replaced = before.replace(/@([a-zA-Z0-9_-]{0,24})$/, `@${handle} `);
-    setBodyText(replaced + after);
+    lexicalEditorRef.current?.insertMention(handle);
     setMentionQuery(null);
-    setTimeout(() => textareaRef.current?.focus(), 10);
+    setTimeout(() => lexicalEditorRef.current?.focus(), 10);
   };
 
   const handleAddTag = () => {
@@ -610,10 +648,8 @@ export default function InlinePostComposer({
       if (next === 'article') {
         if (!ensureAuthForExpand()) return;
         setTemplate('post');
-        setMarkdownMode(true);
-        setMarkdownPreview(false);
         setExpanded(true);
-        setTimeout(() => textareaRef.current?.focus(), 40);
+        setTimeout(() => lexicalEditorRef.current?.focus(), 40);
         return;
       }
       if (next === 'course') {
@@ -796,9 +832,11 @@ export default function InlinePostComposer({
 
   const resetForm = () => {
     setBodyText('');
-    if (textareaRef.current) {
-      textareaRef.current.style.height = '';
-    }
+    setBodyHtml('');
+    setBodyMarkdown('');
+    setLinkPreview(null);
+    setDismissedPreviewUrl(null);
+    setEditorHydration((prev) => ({ key: prev.key + 1, content: '', isHtml: false }));
     setTopicTitle('');
     setMediaItems([]);
     setMediaLayout('grid');
@@ -838,8 +876,6 @@ export default function InlinePostComposer({
       descriptionMarkdown: '',
     });
     setScheduledAt('');
-    setMarkdownMode(false);
-    setMarkdownPreview(false);
     setVisibility('public');
     setAllowedUserIds([]);
     draftPostIdRef.current = null;
@@ -853,7 +889,7 @@ export default function InlinePostComposer({
     if (expandTrigger > 0) {
       if (!ensureAuthForExpand()) return;
       setExpanded(true);
-      setTimeout(() => textareaRef.current?.focus(), 40);
+      setTimeout(() => lexicalEditorRef.current?.focus(), 40);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [expandTrigger]);
@@ -878,32 +914,30 @@ export default function InlinePostComposer({
           : 'post';
     setTemplate(nextTemplate);
     const rawContent = editPost.content || '';
-    const hasHtmlContent =
-      /<(h[1-6]|pre|code|strong|em|blockquote|ul|ol|p)\b/i.test(
-        editPost.contentHtml || ''
-      );
-    const isMarkdownPost =
-      nextTemplate === 'post' &&
-      (editPost.contentType === 'markdown' ||
-        (Boolean(rawContent) && looksLikeMarkdown(rawContent)) ||
-        /<(h[1-6]|pre|code|strong|em|blockquote|ul|ol)\b/i.test(
-          editPost.contentHtml || ''
-        ));
-    setMarkdownMode(isMarkdownPost);
-    setMarkdownPreview(false);
     const rawLooksLikeHtml =
       /<[a-z][\s\S]*>/i.test(rawContent) && !looksLikeMarkdown(rawContent);
-    setBodyText(
+    const hydratedContent =
       nextTemplate === 'jobs' && td.job?.descriptionMarkdown
         ? td.job.descriptionMarkdown
-        : isMarkdownPost
-          ? rawContent && !rawLooksLikeHtml
-            ? rawContent
-            : hasHtmlContent
-              ? htmlToMarkdown(editPost.contentHtml || rawContent)
-              : htmlToEditableText(editPost.contentHtml || '')
-          : htmlToEditableText(editPost.contentHtml || '')
+        : editPost.contentType === 'markdown' && rawContent && !rawLooksLikeHtml
+          ? rawContent
+          : editPost.contentHtml || rawContent;
+    const hydratedIsHtml =
+      !(nextTemplate === 'jobs' && td.job?.descriptionMarkdown) &&
+      !(editPost.contentType === 'markdown' && rawContent && !rawLooksLikeHtml) &&
+      /<[a-z][\s\S]*>/i.test(hydratedContent);
+    setBodyText(htmlToEditableText(editPost.contentHtml || rawContent));
+    setBodyHtml(editPost.contentHtml || '');
+    setBodyMarkdown(
+      editPost.contentType === 'markdown' && rawContent && !rawLooksLikeHtml
+        ? rawContent
+        : ''
     );
+    setEditorHydration((prev) => ({
+      key: prev.key + 1,
+      content: hydratedContent,
+      isHtml: hydratedIsHtml,
+    }));
     setTopicTitle(editPost.title || '');
     setTags(Array.isArray(editPost.tags) ? editPost.tags : []);
     setVisibility(editPost.visibility || 'public');
@@ -1057,8 +1091,8 @@ export default function InlinePostComposer({
         const payload = {
           title: built.title,
           subtitle: built.subtitle,
-          contentType: template === 'post' && markdownMode ? 'markdown' : 'text',
-          content: template === 'post' ? bodyText : built.contentHtml,
+          contentType: 'text',
+          content: built.contentHtml,
           contentHtml: built.contentHtml,
           category: template === 'jobs' ? 'Business' : '',
           tags: mergedTags,
@@ -1115,7 +1149,6 @@ export default function InlinePostComposer({
     editPost,
     expanded,
     hasDraftContent,
-    markdownMode,
     mode,
     scheduledAt,
     submitting,
@@ -1280,8 +1313,8 @@ export default function InlinePostComposer({
           body: JSON.stringify({
           title: built.title,
           subtitle: built.subtitle,
-          contentType: template === 'post' && markdownMode ? 'markdown' : 'text',
-          content: template === 'post' ? bodyText : built.contentHtml,
+          contentType: 'text',
+          content: built.contentHtml,
           contentHtml: built.contentHtml,
           category: template === 'jobs' ? 'Business' : '',
           tags: mergedTags,
@@ -1357,7 +1390,7 @@ export default function InlinePostComposer({
   return (
     <section
       aria-label="Share a post"
-      className={`rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] shadow-2xs transition-all ${
+      className={`rounded-none sm:rounded-xl border-x-0 border-t-0 border-b sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] shadow-2xs transition-all ${
         mode === 'topic' ? 'p-4' : 'p-4'
       }`}
     >
@@ -1386,7 +1419,7 @@ export default function InlinePostComposer({
                 if (!ensureAuthForExpand()) return;
                 setTemplate('post');
                 setExpanded(true);
-                setTimeout(() => textareaRef.current?.focus(), 40);
+                setTimeout(() => lexicalEditorRef.current?.focus(), 40);
               }}
               className="flex-1 text-left px-4 py-2.5 rounded-full border border-stone-200 dark:border-stone-700/80 bg-[#f0f2f5] dark:bg-[#0d0f14] hover:bg-stone-200/70 dark:hover:bg-[#1e222d] text-sm text-stone-500 dark:text-stone-400 transition-colors"
             >
@@ -1674,118 +1707,75 @@ export default function InlinePostComposer({
             </div>
           )}
 
-          {/* TEMPLATE 1: POST (DEFAULT), PRODUCT, COURSE & JOBS INLINE CONTENT BOX */}
+          {/* TEMPLATE 1: POST (DEFAULT), PRODUCT, COURSE & JOBS INLINE LEXICAL EDITOR */}
           {(template === 'post' ||
             template === 'product' ||
             template === 'course' ||
             template === 'jobs') && (
             <div className="relative">
-              {(template === 'post' || template === 'jobs') && markdownMode ? (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55]">
-                      <FileCode2 className="w-3.5 h-3.5" />
-                      Markdown
-                    </span>
-                    <div className="inline-flex items-center gap-1 rounded-lg bg-stone-100 dark:bg-[#101216] p-0.5">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => setMarkdownPreview(false)}
-                        className={
-                          !markdownPreview
-                            ? 'bg-white dark:bg-[#1e222d] text-[#9a3412] dark:text-[#ea8c55] shadow-2xs font-semibold'
-                            : 'text-stone-500 dark:text-stone-400'
-                        }
-                      >
-                        Write
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        onClick={() => setMarkdownPreview(true)}
-                        className={
-                          markdownPreview
-                            ? 'bg-white dark:bg-[#1e222d] text-[#9a3412] dark:text-[#ea8c55] shadow-2xs font-semibold'
-                            : 'text-stone-500 dark:text-stone-400'
-                        }
-                      >
-                        Preview
-                      </Button>
-                    </div>
-                  </div>
-                  {markdownPreview ? (
-                    <div
-                      className="editorial-prose editorial-prose-compact min-h-24 max-h-72 overflow-y-auto py-1 bg-transparent"
-                      dangerouslySetInnerHTML={{
-                        __html: markdownToHtml(bodyText) || '<p>Nothing to preview yet.</p>',
-                      }}
-                    />
-                  ) : (
-                    <div className="relative max-h-72 overflow-y-auto">
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none min-h-24 whitespace-pre-wrap break-words text-sm font-mono leading-6 text-stone-950 dark:text-stone-50"
-                      >
-                        {renderComposerHighlightedText(bodyText)}
-                      </div>
-                      <textarea
-                        ref={textareaRef}
-                        value={bodyText}
-                        onChange={(e) => handleBodyTextChange(e.target.value)}
-                        rows={5}
-                        placeholder="Write your post in Markdown... (# Heading, **bold**, *italic*, ```code```)"
-                        className="absolute inset-0 z-10 w-full h-full px-0 py-0 text-sm font-mono leading-6 border-0 bg-transparent text-transparent caret-stone-950 dark:caret-white selection:bg-[#9a3412]/20 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-0 resize-none overflow-hidden"
-                      />
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="relative">
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none min-h-6 whitespace-pre-wrap break-words text-base leading-6 text-stone-950 dark:text-stone-50"
-                  >
-                    {renderComposerHighlightedText(bodyText)}
-                  </div>
-                  <textarea
-                    ref={textareaRef}
-                    value={bodyText}
-                    onChange={(e) => handleBodyTextChange(e.target.value)}
-                    onPaste={(e) => {
-                      if ((template !== 'post' && template !== 'jobs') || markdownMode) return;
-                      const pasted = e.clipboardData?.getData('text/plain') || '';
-                      if (looksLikeMarkdown(pasted)) {
-                        e.preventDefault();
-                        const el = e.currentTarget;
-                        const start = el.selectionStart ?? bodyText.length;
-                        const end = el.selectionEnd ?? bodyText.length;
-                        const nextValue =
-                          bodyText.slice(0, start) + pasted + bodyText.slice(end);
-                        setBodyText(nextValue);
-                        setMarkdownMode(true);
-                        setMarkdownPreview(false);
-                        setTimeout(() => {
-                          if (textareaRef.current) {
-                            textareaRef.current.focus();
-                            const caret = start + pasted.length;
-                            textareaRef.current.setSelectionRange(caret, caret);
-                          }
-                        }, 10);
-                      }
+              <LexicalPostEditor
+                ref={lexicalEditorRef}
+                hydrationKey={editorHydration.key}
+                initialContent={editorHydration.content}
+                initialIsHtml={editorHydration.isHtml}
+                placeholder={
+                  template === 'product'
+                    ? 'Write about your products...'
+                    : template === 'jobs'
+                      ? 'Write job description, responsibilities, and requirements...'
+                      : `What's on your mind, ${firstName}?`
+                }
+                onChange={({ html, plainText, markdown }) => {
+                  setBodyHtml(html);
+                  setBodyText(plainText);
+                  setBodyMarkdown(markdown);
+                }}
+                onMentionQueryChange={setMentionQuery}
+              />
+
+              {/* Link Preview Card */}
+              {linkPreview && (
+                <div className="mt-2.5 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/80 dark:bg-[#101216] overflow-hidden relative group">
+                  <button
+                    type="button"
+                    aria-label="Dismiss link preview"
+                    onClick={() => {
+                      setDismissedPreviewUrl(linkPreview.url);
+                      setLinkPreview(null);
                     }}
-                    rows={1}
-                    placeholder={
-                      template === 'product'
-                        ? 'Write about your products...'
-                        : template === 'jobs'
-                          ? 'Write job description, responsibilities, and requirements...'
-                          : `What's on your mind, ${firstName}?`
-                    }
-                    className="absolute inset-0 z-10 w-full h-full px-0 py-0 text-base leading-6 border-0 bg-transparent text-transparent caret-stone-950 dark:caret-white selection:bg-[#9a3412]/20 placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-0 resize-none overflow-hidden"
-                  />
+                    className="absolute top-2 right-2 z-10 w-6 h-6 rounded-full bg-black/60 hover:bg-black/80 text-white inline-flex items-center justify-center"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                  <a
+                    href={linkPreview.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex flex-col sm:flex-row items-stretch"
+                  >
+                    {linkPreview.image && (
+                      <div className="sm:w-36 h-32 sm:h-auto shrink-0 bg-stone-200 dark:bg-stone-900 overflow-hidden">
+                        <img
+                          src={linkPreview.image}
+                          alt={linkPreview.title}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    )}
+                    <div className="p-3 min-w-0 flex-1 space-y-1">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 truncate">
+                        {linkPreview.domain}
+                      </p>
+                      <p className="text-sm font-semibold text-stone-950 dark:text-stone-50 line-clamp-1">
+                        {linkPreview.title}
+                      </p>
+                      {linkPreview.description && (
+                        <p className="text-xs text-stone-600 dark:text-stone-400 line-clamp-2">
+                          {linkPreview.description}
+                        </p>
+                      )}
+                    </div>
+                  </a>
                 </div>
               )}
 
@@ -1839,124 +1829,6 @@ export default function InlinePostComposer({
               {/* Preview: Photo & Video (Layout Dropdown Menu + Layout-Based Compact Preview, Click Image to Customize/Remove) */}
               {mediaItems.length > 0 && (
                 <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <DropdownMenu open={layoutPickerOpen} onOpenChange={setLayoutPickerOpen}>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="xs"
-                          aria-label="Select grid layout"
-                          className="h-7 px-2.5 text-xs font-semibold gap-1.5"
-                        >
-                          <LayoutGrid
-                            className={`w-3.5 h-3.5 ${
-                              layoutPickerOpen || mediaLayout !== 'grid'
-                                ? 'text-[#9a3412] dark:text-[#ea8c55]'
-                                : ''
-                            }`}
-                          />
-                          <span>
-                            Layout:{' '}
-                            {mediaLayout === 'featured'
-                              ? 'Featured'
-                              : mediaLayout === 'columns'
-                                ? '3 Columns'
-                                : mediaLayout === 'stack'
-                                  ? 'Stack'
-                                  : mediaLayout === 'carousel'
-                                    ? 'Carousel'
-                                    : 'Grid'}
-                          </span>
-                          <ChevronDown className="w-3 h-3 opacity-70" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" className="w-56">
-                        {(
-                          [
-                            { id: 'grid', label: 'Grid' },
-                            { id: 'featured', label: 'Featured' },
-                            { id: 'columns', label: '3 Columns' },
-                            { id: 'stack', label: 'Stack' },
-                            { id: 'carousel', label: 'Carousel' },
-                          ] as const
-                        ).map((opt) => {
-                          const selected = mediaLayout === opt.id;
-                          const cellTone = selected
-                            ? 'bg-[#9a3412] dark:bg-[#ea8c55]'
-                            : 'bg-stone-400/70 dark:bg-stone-500';
-                          return (
-                            <DropdownMenuItem
-                              key={opt.id}
-                              onSelect={() => {
-                                setMediaLayout(opt.id);
-                                setMediaCarouselIdx(0);
-                              }}
-                              className={`justify-between gap-3 py-2 ${
-                                selected
-                                  ? 'bg-stone-100 dark:bg-stone-800 text-[#9a3412] dark:text-[#ea8c55] font-semibold'
-                                  : ''
-                              }`}
-                            >
-                              <span>{opt.label}</span>
-                              <span
-                                aria-hidden="true"
-                                className="w-9 h-6 rounded border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-[#101216] p-0.5 flex items-center justify-center shrink-0"
-                              >
-                                {opt.id === 'grid' && (
-                                  <span className="w-full h-full grid grid-cols-2 grid-rows-2 gap-0.5">
-                                    <span className={`rounded-[1px] ${cellTone}`} />
-                                    <span className={`rounded-[1px] ${cellTone}`} />
-                                    <span className={`rounded-[1px] ${cellTone}`} />
-                                    <span className={`rounded-[1px] ${cellTone}`} />
-                                  </span>
-                                )}
-                                {opt.id === 'featured' && (
-                                  <span className="w-full h-full grid grid-cols-2 grid-rows-2 gap-0.5">
-                                    <span className={`col-span-2 rounded-[1px] ${cellTone}`} />
-                                    <span className={`rounded-[1px] ${cellTone}`} />
-                                    <span className={`rounded-[1px] ${cellTone}`} />
-                                  </span>
-                                )}
-                                {opt.id === 'columns' && (
-                                  <span className="w-full h-full grid grid-cols-3 gap-0.5">
-                                    <span className={`rounded-[1px] ${cellTone}`} />
-                                    <span className={`rounded-[1px] ${cellTone}`} />
-                                    <span className={`rounded-[1px] ${cellTone}`} />
-                                  </span>
-                                )}
-                                {opt.id === 'stack' && (
-                                  <span className="w-full h-full grid grid-rows-2 gap-0.5">
-                                    <span className={`rounded-[1px] ${cellTone}`} />
-                                    <span className={`rounded-[1px] ${cellTone}`} />
-                                  </span>
-                                )}
-                                {opt.id === 'carousel' && (
-                                  <span className="w-full h-full flex flex-col justify-between gap-0.5">
-                                    <span className={`w-full flex-1 rounded-[1px] ${cellTone}`} />
-                                    <span className="flex items-center justify-center gap-0.5">
-                                      <span className={`w-1.5 h-0.5 rounded-full ${cellTone}`} />
-                                      <span className="w-1 h-0.5 rounded-full bg-stone-300 dark:bg-stone-600" />
-                                    </span>
-                                  </span>
-                                )}
-                              </span>
-                            </DropdownMenuItem>
-                          );
-                        })}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-
-                    <button
-                      type="button"
-                      disabled={uploading}
-                      onClick={() => mediaInputRef.current?.click()}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55] hover:underline"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Add more</span>
-                    </button>
-                  </div>
 
                   {mediaLayout === 'carousel' ? (
                     (() => {
@@ -2069,45 +1941,172 @@ export default function InlinePostComposer({
                         }
 
                         return m.kind === 'video' ? (
+                          mediaItems.length === 1 ? (
+                            <div
+                              key={`${m.url}-${idx}`}
+                              className="relative -mx-4 w-[calc(100%+2rem)]"
+                            >
+                              <AmbientMediaFrame kind="video" src={m.url} />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const removedUrl = m.url;
+                                  setMediaItems((prev) => prev.filter((_, i) => i !== idx));
+                                  void deleteServerFiles([removedUrl]);
+                                }}
+                                aria-label="Remove video"
+                                className="absolute top-2.5 right-2.5 z-20 px-2.5 py-1 rounded-md bg-black/75 text-white text-[11px] font-semibold hover:bg-red-600"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          ) : (
+                            <div
+                              key={`${m.url}-${idx}`}
+                              className={`relative rounded-xl overflow-hidden border border-stone-200 dark:border-stone-800 bg-zinc-900 flex items-center justify-center ${spanClass}`}
+                            >
+                              <video
+                                src={m.url}
+                                controls
+                                muted
+                                playsInline
+                                className="w-full h-full object-contain"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const removedUrl = m.url;
+                                  setMediaItems((prev) => prev.filter((_, i) => i !== idx));
+                                  void deleteServerFiles([removedUrl]);
+                                }}
+                                aria-label="Remove video"
+                                className="absolute top-2 right-2 px-2 py-0.5 rounded bg-black/75 text-white text-[11px] font-semibold hover:bg-red-600"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          )
+                        ) : mediaItems.length === 1 ? (
                           <div
                             key={`${m.url}-${idx}`}
-                            className={`relative rounded-xl overflow-hidden border border-stone-200 dark:border-stone-800 bg-black ${spanClass}`}
+                            className="relative -mx-4 w-[calc(100%+2rem)] group"
                           >
-                            <video
-                              src={m.url}
-                              controls
-                              muted
-                              playsInline
-                              className="w-full h-full object-cover"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const removedUrl = m.url;
-                                setMediaItems((prev) => prev.filter((_, i) => i !== idx));
-                                void deleteServerFiles([removedUrl]);
+                            <div
+                              onClick={() => setEditingMediaIdx(idx)}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setEditingMediaIdx(idx);
+                                }
                               }}
-                              aria-label="Remove video"
-                              className="absolute top-2 right-2 px-2 py-0.5 rounded bg-black/75 text-white text-[11px] font-semibold hover:bg-red-600"
+                              title="Click to edit image"
+                              className="cursor-pointer"
                             >
-                              Remove
-                            </button>
+                              <AmbientMediaFrame
+                                kind="image"
+                                src={m.url}
+                                alt={m.caption || m.name || `Upload ${idx + 1}`}
+                                caption={m.caption}
+                              />
+                            </div>
+                            <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingMediaIdx(idx);
+                                }}
+                                aria-label="Edit image"
+                                title="Edit image"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-black/75 hover:bg-black text-white text-[11px] font-semibold transition-colors"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>Edit</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const removedUrl = m.url;
+                                  setMediaItems((prev) => prev.filter((_, i) => i !== idx));
+                                  void deleteServerFiles([removedUrl]);
+                                }}
+                                aria-label="Remove image"
+                                title="Remove image"
+                                className="inline-flex items-center justify-center p-1.5 rounded-md bg-black/75 hover:bg-red-600 text-white transition-colors"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
                         ) : (
-                          <button
+                          <div
                             key={`${m.url}-${idx}`}
-                            type="button"
-                            onClick={() => setEditingMediaIdx(idx)}
-                            title="Click to edit or remove image"
-                            className={`relative rounded-xl overflow-hidden border border-stone-200 dark:border-stone-800 bg-stone-100 dark:bg-stone-900 cursor-pointer group ${spanClass}`}
+                            className={`relative rounded-xl overflow-hidden border border-stone-200 dark:border-stone-800 bg-zinc-900 flex items-center justify-center group ${spanClass}`}
                           >
-                            <img
-                              src={m.url}
-                              alt={m.caption || m.name || `Upload ${idx + 1}`}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover group-hover:opacity-90 transition-opacity"
-                            />
-                          </button>
+                            <div
+                              onClick={() => setEditingMediaIdx(idx)}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setEditingMediaIdx(idx);
+                                }
+                              }}
+                              title="Click to edit image"
+                              className="w-full h-full flex items-center justify-center cursor-pointer"
+                            >
+                              <img
+                                src={m.url}
+                                alt=""
+                                aria-hidden="true"
+                                referrerPolicy="no-referrer"
+                                className="pointer-events-none absolute inset-0 w-full h-full object-cover scale-125 blur-xl opacity-75 saturate-150"
+                              />
+                              <div
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-0 bg-black/15"
+                              />
+                              <img
+                                src={m.url}
+                                alt={m.caption || m.name || `Upload ${idx + 1}`}
+                                referrerPolicy="no-referrer"
+                                className="relative z-10 w-full h-full object-contain group-hover:opacity-95 transition-opacity"
+                              />
+                            </div>
+                            <div className="absolute top-2 right-2 z-20 flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditingMediaIdx(idx);
+                                }}
+                                aria-label="Edit image"
+                                title="Edit image"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-black/75 hover:bg-black text-white text-[11px] font-semibold transition-colors"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>Edit</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const removedUrl = m.url;
+                                  setMediaItems((prev) => prev.filter((_, i) => i !== idx));
+                                  void deleteServerFiles([removedUrl]);
+                                }}
+                                aria-label="Remove image"
+                                title="Remove image"
+                                className="inline-flex items-center justify-center p-1 rounded bg-black/75 hover:bg-red-600 text-white transition-colors"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
                         );
                       })}
                     </div>
@@ -2747,22 +2746,6 @@ export default function InlinePostComposer({
                       onClick: () => docInputRef.current?.click(),
                     },
                     {
-                      key: 'markdown',
-                      label: markdownMode ? 'Markdown (On)' : 'Markdown',
-                      ariaLabel: 'Toggle Markdown',
-                      icon: FileCode2,
-                      needsUpload: false,
-                      active: markdownMode,
-                      onClick: () => {
-                        setMarkdownMode((v) => {
-                          const next = !v;
-                          if (!next) setMarkdownPreview(false);
-                          return next;
-                        });
-                        setTimeout(() => textareaRef.current?.focus(), 20);
-                      },
-                    },
-                    {
                       key: 'poll',
                       label: 'Poll',
                       ariaLabel: 'Poll',
@@ -2818,26 +2801,122 @@ export default function InlinePostComposer({
                   ].map((btn) => {
                     const Icon = btn.icon;
                     return (
-                      <Tooltip key={btn.key}>
-                        <TooltipTrigger asChild>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            disabled={btn.needsUpload ? uploading : false}
-                            onClick={btn.onClick}
-                            aria-label={btn.ariaLabel}
-                            className={
-                              btn.active
-                                ? 'text-[#9a3412] dark:text-[#ea8c55] hover:text-[#9a3412] dark:hover:text-[#ea8c55]'
-                                : 'text-stone-500 dark:text-stone-400'
-                            }
-                          >
-                            <Icon className="w-[18px] h-[18px]" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>{btn.label}</TooltipContent>
-                      </Tooltip>
+                      <span key={btn.key} className="inline-flex items-center">
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              disabled={btn.needsUpload ? uploading : false}
+                              onClick={btn.onClick}
+                              aria-label={btn.ariaLabel}
+                              className={
+                                btn.active
+                                  ? 'text-[#9a3412] dark:text-[#ea8c55] hover:text-[#9a3412] dark:hover:text-[#ea8c55]'
+                                  : 'text-stone-500 dark:text-stone-400'
+                              }
+                            >
+                              <Icon className="w-[18px] h-[18px]" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>{btn.label}</TooltipContent>
+                        </Tooltip>
+                        {btn.key === 'media' && mediaItems.length > 0 && (
+                          <DropdownMenu open={layoutPickerOpen} onOpenChange={setLayoutPickerOpen}>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label="Select grid layout"
+                                title="Media layout"
+                                className={
+                                  layoutPickerOpen || mediaLayout !== 'grid'
+                                    ? 'text-[#9a3412] dark:text-[#ea8c55] hover:text-[#9a3412] dark:hover:text-[#ea8c55]'
+                                    : 'text-stone-500 dark:text-stone-400'
+                                }
+                              >
+                                <LayoutGrid className="w-[18px] h-[18px]" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="start" className="w-56">
+                              {(
+                                [
+                                  { id: 'grid', label: 'Grid' },
+                                  { id: 'featured', label: 'Featured' },
+                                  { id: 'columns', label: '3 Columns' },
+                                  { id: 'stack', label: 'Stack' },
+                                  { id: 'carousel', label: 'Carousel' },
+                                ] as const
+                              ).map((opt) => {
+                                const selected = mediaLayout === opt.id;
+                                const cellTone = selected
+                                  ? 'bg-[#9a3412] dark:bg-[#ea8c55]'
+                                  : 'bg-stone-400/70 dark:bg-stone-500';
+                                return (
+                                  <DropdownMenuItem
+                                    key={opt.id}
+                                    onSelect={() => {
+                                      setMediaLayout(opt.id);
+                                      setMediaCarouselIdx(0);
+                                    }}
+                                    className={`justify-between gap-3 py-2 ${
+                                      selected
+                                        ? 'bg-stone-100 dark:bg-stone-800 text-[#9a3412] dark:text-[#ea8c55] font-semibold'
+                                        : ''
+                                    }`}
+                                  >
+                                    <span>{opt.label}</span>
+                                    <span
+                                      aria-hidden="true"
+                                      className="w-9 h-6 rounded border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-[#101216] p-0.5 flex items-center justify-center shrink-0"
+                                    >
+                                      {opt.id === 'grid' && (
+                                        <span className="w-full h-full grid grid-cols-2 grid-rows-2 gap-0.5">
+                                          <span className={`rounded-[1px] ${cellTone}`} />
+                                          <span className={`rounded-[1px] ${cellTone}`} />
+                                          <span className={`rounded-[1px] ${cellTone}`} />
+                                          <span className={`rounded-[1px] ${cellTone}`} />
+                                        </span>
+                                      )}
+                                      {opt.id === 'featured' && (
+                                        <span className="w-full h-full grid grid-cols-2 grid-rows-2 gap-0.5">
+                                          <span className={`col-span-2 rounded-[1px] ${cellTone}`} />
+                                          <span className={`rounded-[1px] ${cellTone}`} />
+                                          <span className={`rounded-[1px] ${cellTone}`} />
+                                        </span>
+                                      )}
+                                      {opt.id === 'columns' && (
+                                        <span className="w-full h-full grid grid-cols-3 gap-0.5">
+                                          <span className={`rounded-[1px] ${cellTone}`} />
+                                          <span className={`rounded-[1px] ${cellTone}`} />
+                                          <span className={`rounded-[1px] ${cellTone}`} />
+                                        </span>
+                                      )}
+                                      {opt.id === 'stack' && (
+                                        <span className="w-full h-full grid grid-rows-2 gap-0.5">
+                                          <span className={`rounded-[1px] ${cellTone}`} />
+                                          <span className={`rounded-[1px] ${cellTone}`} />
+                                        </span>
+                                      )}
+                                      {opt.id === 'carousel' && (
+                                        <span className="w-full h-full flex flex-col justify-between gap-0.5">
+                                          <span className={`w-full flex-1 rounded-[1px] ${cellTone}`} />
+                                          <span className="flex items-center justify-center gap-0.5">
+                                            <span className={`w-1.5 h-0.5 rounded-full ${cellTone}`} />
+                                            <span className="w-1 h-0.5 rounded-full bg-stone-300 dark:bg-stone-600" />
+                                          </span>
+                                        </span>
+                                      )}
+                                    </span>
+                                  </DropdownMenuItem>
+                                );
+                              })}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
+                      </span>
                     );
                   })}
                   {uploading && (

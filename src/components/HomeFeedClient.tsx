@@ -20,8 +20,11 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
+import ConfirmDeleteModal from '@/components/ConfirmDeleteModal';
+import EditPostDialog from '@/components/EditPostDialog';
 import FeedPostCard from '@/components/FeedPostCard';
 import InlinePostComposer from '@/components/InlinePostComposer';
+import LeftNavSidebar from '@/components/LeftNavSidebar';
 import RepostModal from '@/components/RepostModal';
 import { getUserProfilePath } from '@/lib/sanitize';
 import type { BlogPost, PollVoteSummary, TrendingWriter } from '@/lib/types';
@@ -87,6 +90,9 @@ export default function HomeFeedClient({
   initialViewerId,
 }: HomeFeedClientProps) {
   const router = useRouter();
+  const [editingPost, setEditingPost] = useState<BlogPost | null>(null);
+  const [postToDelete, setPostToDelete] = useState<BlogPost | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const searchParams = useSearchParams();
   const { user, authLoading, apiFetch } = useApp();
 
@@ -140,11 +146,11 @@ export default function HomeFeedClient({
           ? 'newest'
           : nextTabParam === 'trend' || nextSortParam === 'trending'
             ? 'trend'
-            : 'discover';
+            : initialTab;
     setActiveTag(nextTag);
     setSearch(nextSearch);
     setFeedTab(nextTab);
-  }, [searchParams]);
+  }, [searchParams, initialTab]);
 
   const fetchBatch = useCallback(
     async (offsetValue: number, append: boolean) => {
@@ -376,75 +382,14 @@ export default function HomeFeedClient({
     );
   };
 
-  const profileMenuItems = user
-    ? [
-        { label: 'Profile', href: '/profile', icon: User },
-        { label: 'Saved Posts', href: '/profile?tab=saved', icon: Bookmark },
-        { label: 'Liked Posts', href: '/profile?tab=likes', icon: Heart },
-        { label: 'Drafts', href: '/profile?tab=drafts', icon: FileEdit },
-        { label: 'Connections', href: '/connections', icon: Users },
-        { label: 'Analytics', href: '/analytics', icon: BarChart3 },
-        { label: 'Notifications', href: '/notifications', icon: Bell },
-        { label: 'Settings', href: '/settings', icon: Settings },
-        { label: 'Write Article', href: '/profile?compose=1', icon: PenLine },
-      ]
-    : [
-        { label: 'Sign In', href: '/auth?mode=login', icon: LogIn },
-        { label: 'Create Account', href: '/auth?mode=signup', icon: UserPlus },
-      ];
-
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+    <div className="max-w-7xl mx-auto px-0 sm:px-6 py-0 sm:py-6">
       <div className="flex flex-col lg:flex-row items-start gap-6">
-        {/* LEFT STICKY SIDEBAR: Profile-Related Shortcuts */}
-        <aside className="hidden lg:block lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20 space-y-2 bg-transparent">
-          {user && (
-            <Link
-              href="/profile"
-              className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-stone-200/60 dark:hover:bg-stone-800/70 transition-colors"
-            >
-              <AvatarBadge name={user.displayName} photo={user.photoUrl} />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1">
-                  <p className="text-sm font-semibold text-stone-950 dark:text-stone-50 truncate">
-                    {user.displayName}
-                  </p>
-                  {user.emailVerified && (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55] shrink-0" />
-                  )}
-                </div>
-                {user.username ? (
-                  <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
-                    @{user.username}
-                  </p>
-                ) : (
-                  <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
-                    View your profile
-                  </p>
-                )}
-              </div>
-            </Link>
-          )}
-
-          <nav aria-label="Profile shortcuts" className="space-y-0.5">
-            {profileMenuItems.map((item) => {
-              const Icon = item.icon;
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-200/60 dark:hover:bg-stone-800/70 transition-colors"
-                >
-                  <Icon className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55] shrink-0" />
-                  <span>{item.label}</span>
-                </Link>
-              );
-            })}
-          </nav>
-        </aside>
+        {/* LEFT STICKY SIDEBAR: Reusable Profile-Related Shortcuts */}
+        <LeftNavSidebar />
 
         {/* CENTER FEED: Compact FB/X Feed Column */}
-        <main className="flex-1 min-w-0 w-full space-y-5">
+        <main className="flex-1 min-w-0 w-full space-y-0 sm:space-y-5">
           {/* Inline FB/X-Style Toggle Post Share Box (No Dialog) */}
           <InlinePostComposer
             mode="feed"
@@ -582,6 +527,16 @@ export default function HomeFeedClient({
                   busyLike={busyLikeId === post.id}
                   busySave={busySaveId === post.id}
                   busyFollow={busyFollowId === post.authorId}
+                  onEdit={
+                    user && post.authorId === user.id
+                      ? (p) => setEditingPost(p)
+                      : undefined
+                  }
+                  onDelete={
+                    user && post.authorId === user.id
+                      ? (p) => setPostToDelete(p)
+                      : undefined
+                  }
                   onSelectTag={(tag) => setActiveTag(tag)}
                   onToggleLike={(p) => void handleToggleLike(p)}
                   onToggleSave={(p) => void handleToggleSave(p)}
@@ -738,6 +693,44 @@ export default function HomeFeedClient({
           );
           if (reposted) {
             void fetchBatch(0, false);
+          }
+        }}
+      />
+      <EditPostDialog
+        post={editingPost}
+        onClose={() => setEditingPost(null)}
+        onUpdated={(updated) => {
+          setPosts((prev) =>
+            prev.map((item) => (item.id === updated.id ? updated : item))
+          );
+          setEditingPost(null);
+        }}
+      />
+
+      <ConfirmDeleteModal
+        open={Boolean(postToDelete)}
+        title="Delete this post?"
+        description={
+          postToDelete
+            ? `"${postToDelete.title || 'This post'}" will be permanently deleted along with its comments, likes, and analytics.`
+            : undefined
+        }
+        loading={deleting}
+        onCancel={() => setPostToDelete(null)}
+        onConfirm={async () => {
+          if (!postToDelete) return;
+          setDeleting(true);
+          try {
+            const res = await apiFetch(`/api/posts/${postToDelete.id}`, {
+              method: 'DELETE',
+            });
+            if (res.ok) {
+              setPosts((prev) => prev.filter((p) => p.id !== postToDelete.id));
+              setTotalCount((c) => Math.max(0, c - 1));
+              setPostToDelete(null);
+            }
+          } finally {
+            setDeleting(false);
           }
         }}
       />

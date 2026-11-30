@@ -3,7 +3,6 @@ import { Fraunces, JetBrains_Mono, Plus_Jakarta_Sans } from 'next/font/google';
 import { Suspense } from 'react';
 import AppProviders from '@/components/AppProviders';
 import SiteShell from '@/components/SiteShell';
-import TopProgressBar from '@/components/TopProgressBar';
 import { GENERATED_ASSETS } from '@/lib/constants';
 import { getR2ConfigStatus } from '@/lib/r2';
 import './globals.css';
@@ -111,9 +110,6 @@ export default function RootLayout({
       </head>
       <body className="min-h-screen flex flex-col antialiased selection:bg-[#9a3412]/15 dark:selection:bg-[#ea8c55]/25">
         <AppProviders r2AssetBaseUrl={r2AssetBaseUrl}>
-          <Suspense fallback={null}>
-            <TopProgressBar />
-          </Suspense>
           <SiteShell>{children}</SiteShell>
         </AppProviders>
       </body>

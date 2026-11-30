@@ -1056,6 +1056,8 @@ export default function PostReaderClient({
                               courseLessons={post.courseLessons}
                               pollResults={post.pollResults ?? null}
                               compact
+                              isAuthor={isAuthor}
+                              jobAppliedByMe={post.jobAppliedByMe}
                               onPollVoted={(s) => handlePollVoted(post.id, s)}
                             />
                           </div>
