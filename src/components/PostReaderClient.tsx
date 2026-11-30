@@ -583,8 +583,8 @@ export default function PostReaderClient({
           {/* LEFT COLUMN: User Profile Card + Author's Other Posts */}
           <aside className="w-full lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20 space-y-5 order-2 lg:order-1">
             {authorProfile && (
-              <div className="rounded-xl bg-transparent overflow-hidden">
-                <div className="h-24 w-full rounded-xl bg-stone-200/40 dark:bg-stone-800/40 overflow-hidden">
+              <div className="sm:rounded-xl bg-transparent overflow-hidden">
+                <div className="h-24 w-full sm:rounded-xl bg-stone-200/40 dark:bg-stone-800/40 overflow-hidden">
                   <SafeImage
                     src={
                       authorProfile.bannerUrl ||
@@ -662,8 +662,38 @@ export default function PostReaderClient({
                     </p>
                   )}
 
+                  {/* Followers / Following / Posts */}
+                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-500 dark:text-stone-400">
+                    <Link
+                      href={`/connections?userId=${authorProfile.id}&tab=followers`}
+                      className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
+                    >
+                      <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
+                        {authorProfile.followersCount.toLocaleString()}
+                      </strong>{' '}
+                      Followers
+                    </Link>
+                    <span aria-hidden="true">·</span>
+                    <Link
+                      href={`/connections?userId=${authorProfile.id}&tab=following`}
+                      className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
+                    >
+                      <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
+                        {authorProfile.followingCount.toLocaleString()}
+                      </strong>{' '}
+                      Following
+                    </Link>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
+                        {authorProfile.postsCount.toLocaleString()}
+                      </strong>{' '}
+                      Posts
+                    </span>
+                  </div>
+
                   {authorProfile.bio && (
-                    <p className="mt-2 text-xs text-stone-600 dark:text-stone-300 leading-relaxed">
+                    <p className="mt-3 text-xs text-stone-600 dark:text-stone-300 leading-relaxed">
                       {authorProfile.bio}
                     </p>
                   )}
@@ -680,40 +710,6 @@ export default function PostReaderClient({
                       ))}
                     </div>
                   )}
-
-                  {/* Followers / Following / Posts */}
-                  <div className="mt-4 pt-4 border-t border-stone-200/80 dark:border-stone-800 grid grid-cols-3 gap-2 text-center">
-                    <Link
-                      href={`/connections?userId=${authorProfile.id}&tab=followers`}
-                      className="rounded-lg py-1 px-1 hover:bg-stone-100 dark:hover:bg-stone-800/70 transition-colors group"
-                    >
-                      <p className="text-base font-semibold text-stone-950 dark:text-stone-50 group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55] tabular-nums transition-colors">
-                        {authorProfile.followersCount.toLocaleString()}
-                      </p>
-                      <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                        Followers
-                      </p>
-                    </Link>
-                    <Link
-                      href={`/connections?userId=${authorProfile.id}&tab=following`}
-                      className="rounded-lg py-1 px-1 hover:bg-stone-100 dark:hover:bg-stone-800/70 transition-colors group"
-                    >
-                      <p className="text-base font-semibold text-stone-950 dark:text-stone-50 group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55] tabular-nums transition-colors">
-                        {authorProfile.followingCount.toLocaleString()}
-                      </p>
-                      <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                        Following
-                      </p>
-                    </Link>
-                    <div className="py-1 px-1">
-                      <p className="text-base font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
-                        {authorProfile.postsCount.toLocaleString()}
-                      </p>
-                      <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                        Posts
-                      </p>
-                    </div>
-                  </div>
 
                   <div className="mt-4 pt-3 border-t border-stone-200/80 dark:border-stone-800 flex items-center justify-between gap-2">
                     {socialLinks.length > 0 ? (

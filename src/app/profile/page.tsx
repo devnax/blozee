@@ -361,8 +361,8 @@ function ProfileContent() {
       <div className="flex flex-col lg:flex-row items-start gap-6">
         {/* LEFT FIXED/STICKY COLUMN: User Profile Card */}
         <aside className="w-full lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20">
-          <div className="rounded-xl bg-transparent overflow-hidden">
-            <div className="relative h-32 w-full rounded-xl bg-stone-200/40 dark:bg-stone-800/40 overflow-hidden">
+          <div className="sm:rounded-xl bg-transparent overflow-hidden">
+            <div className="relative h-32 w-full sm:rounded-xl bg-stone-200/40 dark:bg-stone-800/40 overflow-hidden">
               <SafeImage
                 src={user.bannerUrl || resolveMediaUrl(GENERATED_ASSETS.defaultBanner)}
                 alt={`${user.displayName} banner`}
@@ -413,6 +413,36 @@ function ProfileContent() {
                 {user.email}
               </p>
 
+              {/* Followers / Following / Posts */}
+              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-500 dark:text-stone-400">
+                <Link
+                  href="/connections?tab=followers"
+                  className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
+                >
+                  <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
+                    {profileCounts.followersCount.toLocaleString()}
+                  </strong>{' '}
+                  Followers
+                </Link>
+                <span aria-hidden="true">·</span>
+                <Link
+                  href="/connections?tab=following"
+                  className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
+                >
+                  <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
+                    {profileCounts.followingCount.toLocaleString()}
+                  </strong>{' '}
+                  Following
+                </Link>
+                <span aria-hidden="true">·</span>
+                <span>
+                  <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
+                    {publishedPosts.length.toLocaleString()}
+                  </strong>{' '}
+                  Posts
+                </span>
+              </div>
+
               {user.bio && (
                 <p className="mt-3 text-sm text-stone-600 dark:text-stone-300 leading-relaxed">
                   {user.bio}
@@ -432,57 +462,6 @@ function ProfileContent() {
                 </div>
               )}
 
-              {/* Followers / Following / Posts */}
-              <div className="mt-5 pt-4 border-t border-stone-200/80 dark:border-stone-800 grid grid-cols-3 gap-2 text-center">
-                <Link
-                  href="/connections?tab=followers"
-                  className="rounded-lg py-1.5 px-1 hover:bg-stone-100 dark:hover:bg-stone-800/70 transition-colors group"
-                >
-                  <p className="text-lg font-semibold text-stone-950 dark:text-stone-50 group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55] tabular-nums transition-colors">
-                    {profileCounts.followersCount.toLocaleString()}
-                  </p>
-                  <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                    Followers
-                  </p>
-                </Link>
-                <Link
-                  href="/connections?tab=following"
-                  className="rounded-lg py-1.5 px-1 hover:bg-stone-100 dark:hover:bg-stone-800/70 transition-colors group"
-                >
-                  <p className="text-lg font-semibold text-stone-950 dark:text-stone-50 group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55] tabular-nums transition-colors">
-                    {profileCounts.followingCount.toLocaleString()}
-                  </p>
-                  <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                    Following
-                  </p>
-                </Link>
-                <div className="py-1.5 px-1">
-                  <p className="text-lg font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
-                    {publishedPosts.length.toLocaleString()}
-                  </p>
-                  <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                    Posts
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-3 grid grid-cols-1 gap-2">
-                <Link
-                  href={getUserProfilePath(user)}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-stone-200/90 dark:border-stone-700/80 text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800/70 transition-colors"
-                >
-                  <Eye className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55]" />
-                  <span>View Public Profile</span>
-                </Link>
-                <Link
-                  href="/connections?tab=followers"
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-stone-200/90 dark:border-stone-700/80 text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800/70 transition-colors"
-                >
-                  <Users className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55]" />
-                  <span>View Followers &amp; Following</span>
-                </Link>
-              </div>
-
               {socialItems.length > 0 && (
                 <div className="mt-4 pt-4 border-t border-stone-200/80 dark:border-stone-800 flex items-center gap-2 flex-wrap">
                   {socialItems.map(({ label, href, icon: Icon }) => (
@@ -500,24 +479,6 @@ function ProfileContent() {
                   ))}
                 </div>
               )}
-
-              <div className="mt-5 grid grid-cols-2 gap-2.5">
-                <Link
-                  href="/settings"
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-stone-300/80 dark:border-stone-700 bg-transparent text-stone-800 dark:text-stone-100 hover:bg-stone-200/50 dark:hover:bg-stone-800/70 transition-colors"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                  Edit Profile
-                </Link>
-                <button
-                  type="button"
-                  onClick={handleOpenComposer}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 transition-colors"
-                >
-                  <PenLine className="w-3.5 h-3.5" />
-                  Write Post
-                </button>
-              </div>
             </div>
           </div>
         </aside>
@@ -528,17 +489,17 @@ function ProfileContent() {
           <div
             role="tablist"
             aria-label="Profile sections"
-            className="lg:hidden rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] px-2 py-1.5 flex items-center gap-1 overflow-x-auto shadow-2xs"
+            className="lg:hidden border-y sm:border sm:rounded-xl border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161922] px-3 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             {(
               [
-                { id: 'posts', label: `Posts (${publishedPosts.length})` },
-                { id: 'reposts', label: `Reposts (${repostedPosts.length})` },
-                { id: 'drafts', label: `Drafts (${draftPosts.length})` },
-                { id: 'saved', label: `Saved (${savedPosts.length})` },
-                { id: 'likes', label: `Likes (${likedPosts.length})` },
-                { id: 'analytics', label: 'Analytics' },
-                { id: 'activity', label: `Activity (${notifications.length})` },
+                { id: 'posts', label: 'Posts', count: publishedPosts.length },
+                { id: 'reposts', label: 'Reposts', count: repostedPosts.length },
+                { id: 'drafts', label: 'Drafts', count: draftPosts.length },
+                { id: 'saved', label: 'Saved', count: savedPosts.length },
+                { id: 'likes', label: 'Likes', count: likedPosts.length },
+                { id: 'analytics', label: 'Analytics', count: null },
+                { id: 'activity', label: 'Activity', count: notifications.length },
               ] as const
             ).map((tab) => {
               const selected = activeTab === tab.id;
@@ -549,13 +510,30 @@ function ProfileContent() {
                   type="button"
                   aria-selected={selected}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors ${
+                  className={`relative px-3 py-3 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                     selected
-                      ? 'bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55]'
-                      : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+                      ? 'text-[#9a3412] dark:text-[#ea8c55]'
+                      : 'text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
                   }`}
                 >
-                  {tab.label}
+                  <span>{tab.label}</span>
+                  {tab.count !== null && (
+                    <span
+                      className={`ml-1 tabular-nums text-[11px] font-medium ${
+                        selected
+                          ? 'text-[#9a3412]/80 dark:text-[#ea8c55]/80'
+                          : 'text-stone-400 dark:text-stone-500'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                  {selected && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-0 inset-x-2 h-0.5 rounded-t-full bg-[#9a3412] dark:bg-[#ea8c55]"
+                    />
+                  )}
                 </button>
               );
             })}
@@ -594,12 +572,12 @@ function ProfileContent() {
                   {[1, 2].map((i) => (
                     <div
                       key={i}
-                      className="h-56 rounded-xl bg-white dark:bg-[#161922] border border-stone-200/80 dark:border-stone-800 animate-pulse"
+                      className="h-56 sm:rounded-xl bg-white dark:bg-[#161922] border-y sm:border border-stone-200/80 dark:border-stone-800 animate-pulse"
                     />
                   ))}
                 </div>
               ) : publishedPosts.length === 0 ? (
-                <div className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] py-12 px-6 text-center shadow-2xs">
+                <div className="sm:rounded-xl border-y sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] py-12 px-6 text-center shadow-2xs">
                   <h2 className="text-lg font-semibold text-stone-950 dark:text-stone-50 mb-2">
                     No published posts yet
                   </h2>
@@ -638,7 +616,7 @@ function ProfileContent() {
 
           {/* Non-Feed Tabs rendered cleanly in a crisp card */}
           {activeTab !== 'posts' && (
-            <section className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] p-5 sm:p-6 shadow-2xs">
+            <section className="sm:rounded-xl border-y sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] p-5 sm:p-6 shadow-2xs">
 
               {/* TAB: Reposts */}
               {activeTab === 'reposts' && (

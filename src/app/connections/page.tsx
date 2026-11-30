@@ -265,12 +265,12 @@ function ConnectionsContent() {
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+    <div className="max-w-7xl mx-auto px-0 sm:px-6 py-0 sm:py-6">
       <div className="flex flex-col lg:flex-row items-start gap-6">
         {/* LEFT COLUMN: User Profile Card */}
         <aside className="w-full lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20 space-y-4">
-          <div className="rounded-xl bg-transparent overflow-hidden">
-            <div className="h-24 w-full rounded-xl bg-stone-200/40 dark:bg-stone-800/40 overflow-hidden">
+          <div className="sm:rounded-xl bg-transparent overflow-hidden">
+            <div className="h-28 w-full sm:rounded-xl bg-stone-200/40 dark:bg-stone-800/40 overflow-hidden">
               <SafeImage
                 src={profile.bannerUrl || resolveMediaUrl(GENERATED_ASSETS.defaultBanner)}
                 alt={`${profile.displayName} banner`}
@@ -348,40 +348,42 @@ function ConnectionsContent() {
                 </p>
               )}
 
-              {profile.bio && (
-                <p className="mt-2.5 text-xs text-stone-600 dark:text-stone-300 leading-relaxed line-clamp-3">
-                  {profile.bio}
-                </p>
-              )}
-
-              <div className="mt-4 pt-4 border-t border-stone-200/80 dark:border-stone-800 grid grid-cols-3 gap-2 text-center">
+              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-500 dark:text-stone-400">
                 <button
                   type="button"
                   onClick={() => handleSelectTab('followers')}
-                  className="rounded-lg py-1 px-1 hover:bg-stone-100 dark:hover:bg-stone-800/70 transition-colors"
+                  className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
                 >
-                  <p className="text-base font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
+                  <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
                     {followers.length.toLocaleString()}
-                  </p>
-                  <p className="text-[11px] text-stone-500 dark:text-stone-400">Followers</p>
+                  </strong>{' '}
+                  Followers
                 </button>
+                <span aria-hidden="true">·</span>
                 <button
                   type="button"
                   onClick={() => handleSelectTab('following')}
-                  className="rounded-lg py-1 px-1 hover:bg-stone-100 dark:hover:bg-stone-800/70 transition-colors"
+                  className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
                 >
-                  <p className="text-base font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
+                  <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
                     {following.length.toLocaleString()}
-                  </p>
-                  <p className="text-[11px] text-stone-500 dark:text-stone-400">Following</p>
+                  </strong>{' '}
+                  Following
                 </button>
-                <div className="py-1 px-1">
-                  <p className="text-base font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
+                <span aria-hidden="true">·</span>
+                <span>
+                  <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
                     {profile.postsCount.toLocaleString()}
-                  </p>
-                  <p className="text-[11px] text-stone-500 dark:text-stone-400">Posts</p>
-                </div>
+                  </strong>{' '}
+                  Posts
+                </span>
               </div>
+
+              {profile.bio && (
+                <p className="mt-3 text-xs text-stone-600 dark:text-stone-300 leading-relaxed line-clamp-3">
+                  {profile.bio}
+                </p>
+              )}
             </div>
           </div>
         </aside>
@@ -389,7 +391,7 @@ function ConnectionsContent() {
         {/* CENTER COLUMN: Followers / Following List */}
         <main className="flex-1 min-w-0 w-full space-y-5">
           {/* Tabs + Search/Filter + User List */}
-          <section className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] overflow-hidden shadow-2xs">
+          <section className="sm:rounded-xl border-y sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] overflow-hidden shadow-2xs">
         <div
           role="tablist"
           aria-label="Followers and following tabs"
@@ -529,75 +531,133 @@ function ConnectionsContent() {
               return (
                 <div
                   key={person.id}
-                  className="p-4 sm:px-6 sm:py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-stone-50/70 dark:hover:bg-stone-900/30 transition-colors"
+                  className="p-4 sm:px-6 sm:py-5 hover:bg-stone-50/70 dark:hover:bg-stone-900/30 transition-colors"
                 >
-                  <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                    <Link
-                      href={personHref}
-                      className="shrink-0"
-                    >
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    <Link href={personHref} className="shrink-0">
                       {person.photoUrl ? (
                         <img
                           src={resolveMediaUrl(person.photoUrl)}
                           alt={person.displayName}
                           referrerPolicy="no-referrer"
-                          className="w-12 h-12 rounded-full object-cover border border-stone-200 dark:border-stone-700"
+                          className="w-11 h-11 rounded-full object-cover border border-stone-200 dark:border-stone-700"
                         />
                       ) : (
-                        <span className="w-12 h-12 rounded-full bg-[#9a3412] dark:bg-[#ea8c55] text-white dark:text-stone-950 text-sm font-semibold inline-flex items-center justify-center">
+                        <span className="w-11 h-11 rounded-full bg-[#9a3412] dark:bg-[#ea8c55] text-white dark:text-stone-950 text-sm font-semibold inline-flex items-center justify-center">
                           {getInitials(person.displayName)}
                         </span>
                       )}
                     </Link>
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <Link
-                          href={personHref}
-                          className="text-sm sm:text-base font-semibold text-stone-950 dark:text-stone-50 hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors truncate"
-                        >
-                          {person.displayName}
-                        </Link>
-                        {person.emailVerified && (
-                          <CheckCircle2
-                            aria-label="Verified author"
-                            className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55] shrink-0"
-                          />
-                        )}
-                        {person.username && (
-                          <span className="text-xs text-stone-500 dark:text-stone-400">
-                            @{person.username}
-                          </span>
-                        )}
-                        {person.followsViewerBack && !isSelf && (
-                          <span className="px-2 py-0.5 text-[11px] font-medium rounded-md bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">
-                            Follows you
-                          </span>
-                        )}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <Link
+                              href={personHref}
+                              className="text-sm sm:text-base font-semibold text-stone-950 dark:text-stone-50 hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors truncate"
+                            >
+                              {person.displayName}
+                            </Link>
+                            {person.emailVerified && (
+                              <CheckCircle2
+                                aria-label="Verified author"
+                                className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55] shrink-0"
+                              />
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                            {person.username && (
+                              <span className="text-xs text-stone-500 dark:text-stone-400">
+                                @{person.username}
+                              </span>
+                            )}
+                            {person.followsViewerBack && !isSelf && (
+                              <span className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">
+                                Follows you
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="shrink-0">
+                          {isSelf ? (
+                            <span className="px-3 py-1.5 text-xs font-medium rounded-lg bg-stone-100 dark:bg-stone-800 text-stone-500 dark:text-stone-400">
+                              You
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleToggleFollow(person.id)}
+                              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors disabled:opacity-50 ${
+                                person.followedByMe
+                                  ? 'border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1e222d] text-stone-800 dark:text-stone-200 hover:border-red-300 dark:hover:border-red-800 hover:text-red-700 dark:hover:text-red-300'
+                                  : 'bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950'
+                              }`}
+                            >
+                              {isBusy ? (
+                                <>
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  <span>
+                                    {person.followedByMe
+                                      ? 'Following'
+                                      : person.followsViewerBack
+                                        ? 'Follow back'
+                                        : 'Follow'}
+                                  </span>
+                                </>
+                              ) : person.followedByMe ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>Following</span>
+                                </>
+                              ) : (
+                                <>
+                                  <UserPlus className="w-3.5 h-3.5" />
+                                  <span>
+                                    {person.followsViewerBack ? 'Follow back' : 'Follow'}
+                                  </span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       {person.bio && (
-                        <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-300 mt-1 line-clamp-2">
+                        <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-300 mt-2 line-clamp-2 leading-relaxed">
                           {person.bio}
                         </p>
                       )}
 
-                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-500 dark:text-stone-400">
+                      <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-stone-500 dark:text-stone-400">
                         <Link
                           href={`/connections?userId=${person.id}&tab=followers`}
                           className="hover:text-stone-900 dark:hover:text-stone-200 tabular-nums"
                         >
-                          {person.followersCount} followers
+                          <strong className="font-semibold text-stone-800 dark:text-stone-200">
+                            {person.followersCount}
+                          </strong>{' '}
+                          followers
                         </Link>
                         <span aria-hidden="true">·</span>
                         <Link
                           href={`/connections?userId=${person.id}&tab=following`}
                           className="hover:text-stone-900 dark:hover:text-stone-200 tabular-nums"
                         >
-                          {person.followingCount} following
+                          <strong className="font-semibold text-stone-800 dark:text-stone-200">
+                            {person.followingCount}
+                          </strong>{' '}
+                          following
                         </Link>
                         <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">{person.postsCount} essays</span>
+                        <span className="tabular-nums">
+                          <strong className="font-semibold text-stone-800 dark:text-stone-200">
+                            {person.postsCount}
+                          </strong>{' '}
+                          essays
+                        </span>
                         <span aria-hidden="true">·</span>
                         <span>
                           {activeTab === 'followers' ? 'Followed' : 'Connected'}{' '}
@@ -618,57 +678,6 @@ function ConnectionsContent() {
                         </Link>
                       )}
                     </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0 sm:pl-3">
-                    <Link
-                      href={personHref}
-                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
-                    >
-                      View Profile
-                    </Link>
-
-                    {isSelf ? (
-                      <span className="px-3 py-1.5 text-xs font-medium rounded-lg bg-stone-100 dark:bg-stone-800 text-stone-500 dark:text-stone-400">
-                        You
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void handleToggleFollow(person.id)}
-                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors disabled:opacity-50 ${
-                          person.followedByMe
-                            ? 'border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#1e222d] text-stone-800 dark:text-stone-200 hover:border-red-300 dark:hover:border-red-800 hover:text-red-700 dark:hover:text-red-300'
-                            : 'bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950'
-                        }`}
-                      >
-                        {isBusy ? (
-                          <>
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            <span>
-                              {person.followedByMe
-                                ? 'Following'
-                                : person.followsViewerBack
-                                  ? 'Follow back'
-                                  : 'Follow'}
-                            </span>
-                          </>
-                        ) : person.followedByMe ? (
-                          <>
-                            <Check className="w-3.5 h-3.5" />
-                            <span>Following</span>
-                          </>
-                        ) : (
-                          <>
-                            <UserPlus className="w-3.5 h-3.5" />
-                            <span>
-                              {person.followsViewerBack ? 'Follow back' : 'Follow'}
-                            </span>
-                          </>
-                        )}
-                      </button>
-                    )}
                   </div>
                 </div>
               );

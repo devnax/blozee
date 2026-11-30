@@ -828,7 +828,7 @@ export function ProductCarouselBlock({
   };
 
   return (
-    <div className={`relative group ${compact ? '' : 'mx-0 mb-0'}`}>
+    <div className={`relative group ${compact ? '' : 'mx-5 mb-4'}`}>
       <div
         ref={scrollRef}
         onScroll={updateScrollButtons}

@@ -272,12 +272,12 @@ export default function PublicUserProfileClient({
     : null;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+    <div className="max-w-7xl mx-auto px-0 sm:px-6 py-0 sm:py-6">
       <div className="flex flex-col lg:flex-row items-start gap-6">
         {/* LEFT STICKY PROFILE COLUMN */}
         <aside className="w-full lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20 space-y-4">
-          <div className="rounded-xl bg-transparent overflow-hidden">
-            <div className="relative h-32 w-full rounded-xl bg-stone-200/40 dark:bg-stone-800/40 overflow-hidden">
+          <div className="sm:rounded-xl bg-transparent overflow-hidden">
+            <div className="relative h-32 w-full sm:rounded-xl bg-stone-200/40 dark:bg-stone-800/40 overflow-hidden">
               <SafeImage
                 src={
                   profile.bannerUrl ||
@@ -370,8 +370,44 @@ export default function PublicUserProfileClient({
                 </p>
               )}
 
+              {/* Followers / Following / Posts */}
+              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-500 dark:text-stone-400">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('followers')}
+                  className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
+                >
+                  <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
+                    {profile.followersCount.toLocaleString()}
+                  </strong>{' '}
+                  Followers
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('following')}
+                  className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
+                >
+                  <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
+                    {profile.followingCount.toLocaleString()}
+                  </strong>{' '}
+                  Following
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('posts')}
+                  className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
+                >
+                  <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
+                    {posts.length.toLocaleString()}
+                  </strong>{' '}
+                  Posts
+                </button>
+              </div>
+
               {joinedLabel && (
-                <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400">
+                <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400">
                   <Calendar className="w-3.5 h-3.5" />
                   <span>Joined {joinedLabel}</span>
                 </p>
@@ -404,46 +440,6 @@ export default function PublicUserProfileClient({
                   </div>
                 </div>
               )}
-
-              {/* Followers / Following / Posts */}
-              <div className="mt-5 pt-4 border-t border-stone-200/80 dark:border-stone-800 grid grid-cols-3 gap-2 text-center">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('followers')}
-                  className="rounded-lg py-1.5 px-1 hover:bg-stone-100 dark:hover:bg-stone-800/70 transition-colors group"
-                >
-                  <p className="text-lg font-semibold text-stone-950 dark:text-stone-50 group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55] tabular-nums transition-colors">
-                    {profile.followersCount.toLocaleString()}
-                  </p>
-                  <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                    Followers
-                  </p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('following')}
-                  className="rounded-lg py-1.5 px-1 hover:bg-stone-100 dark:hover:bg-stone-800/70 transition-colors group"
-                >
-                  <p className="text-lg font-semibold text-stone-950 dark:text-stone-50 group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55] tabular-nums transition-colors">
-                    {profile.followingCount.toLocaleString()}
-                  </p>
-                  <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                    Following
-                  </p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('posts')}
-                  className="rounded-lg py-1.5 px-1 hover:bg-stone-100 dark:hover:bg-stone-800/70 transition-colors group"
-                >
-                  <p className="text-lg font-semibold text-stone-950 dark:text-stone-50 group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55] tabular-nums transition-colors">
-                    {posts.length.toLocaleString()}
-                  </p>
-                  <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                    Posts
-                  </p>
-                </button>
-              </div>
 
               {/* Readership Reach Summary */}
               <div className="mt-3 pt-3 border-t border-stone-200/80 dark:border-stone-800 flex items-center justify-around text-xs text-stone-500 dark:text-stone-400 tabular-nums">
