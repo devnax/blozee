@@ -34,7 +34,7 @@ function formatVideoTime(seconds: number): string {
 export default function EditorialVideoPlayer({
   src,
   className = '',
-  videoClassName = 'w-full max-h-[420px] sm:max-h-[480px] object-contain',
+  videoClassName = 'w-full h-auto max-h-[512px] sm:max-h-[580px] object-contain',
   defaultMuted = false,
   autoPlayOnVisible = true,
   compact = false,

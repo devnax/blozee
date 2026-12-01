@@ -35,6 +35,7 @@ import FeedPostCard from '@/components/FeedPostCard';
 import EditPostDialog from '@/components/EditPostDialog';
 import InlinePostComposer from '@/components/InlinePostComposer';
 import RepostModal from '@/components/RepostModal';
+import ProfileSidebarCard from '@/components/ProfileSidebarCard';
 import SafeImage from '@/components/SafeImage';
 import { GENERATED_ASSETS } from '@/lib/constants';
 import { formatRelativeTime, getUserProfilePath } from '@/lib/sanitize';
@@ -276,226 +277,112 @@ export default function PublicUserProfileClient({
       <div className="flex flex-col lg:flex-row items-start gap-6">
         {/* LEFT STICKY PROFILE COLUMN */}
         <aside className="w-full lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20 space-y-4">
-          <div className="sm:rounded-xl bg-transparent overflow-hidden">
-            <div className="relative h-32 w-full sm:rounded-xl bg-stone-200/40 dark:bg-stone-800/40 overflow-hidden">
-              <SafeImage
-                src={
-                  profile.bannerUrl ||
-                  resolveMediaUrl(GENERATED_ASSETS.defaultBanner)
-                }
-                alt={`${profile.displayName} banner`}
-                fallbackLabel={profile.displayName}
-                className="w-full h-full object-cover"
-              />
-            </div>
-
-            <div className="px-5 pb-5">
-              <div className="-mt-11 mb-3 flex items-end justify-between gap-3 relative z-10">
-                {profile.photoUrl ? (
-                  <img
-                    src={resolveMediaUrl(profile.photoUrl)}
-                    alt={profile.displayName}
-                    referrerPolicy="no-referrer"
-                    className="w-24 h-24 rounded-full object-cover border-4 border-[#f0f2f5] dark:border-[#0d0f14] shadow-sm bg-[#f0f2f5] dark:bg-[#0d0f14]"
-                  />
-                ) : (
-                  <span className="w-24 h-24 rounded-full border-4 border-[#f0f2f5] dark:border-[#0d0f14] bg-[#9a3412] dark:bg-[#ea8c55] text-white dark:text-stone-950 text-2xl font-semibold inline-flex items-center justify-center shadow-sm">
-                    {getInitials(profile.displayName)}
-                  </span>
-                )}
-
-                {isOwnProfile ? (
-                  <Link
-                    href="/settings"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-stone-300/80 dark:border-stone-700 bg-transparent text-stone-800 dark:text-stone-100 hover:bg-stone-200/50 dark:hover:bg-stone-800/70 transition-colors"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                    <span>Edit Profile</span>
-                  </Link>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={busyFollowMain}
-                    onClick={() => void handleToggleFollowMain()}
-                    className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg transition-colors disabled:opacity-70 ${
-                      profile.followedByMe
-                        ? 'border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-100 hover:bg-stone-200 dark:hover:bg-stone-700'
-                        : 'bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950'
-                    }`}
-                  >
-                    {busyFollowMain ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>{profile.followedByMe ? 'Following' : 'Follow'}</span>
-                      </>
-                    ) : profile.followedByMe ? (
-                      <>
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Following</span>
-                      </>
-                    ) : (
-                      <>
-                        <UserPlus className="w-3.5 h-3.5" />
-                        <span>
-                          {profile.followsViewerBack ? 'Follow Back' : 'Follow'}
-                        </span>
-                      </>
-                    )}
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-xl font-semibold text-stone-950 dark:text-stone-50">
-                  {profile.displayName}
-                </h1>
-                {profile.emailVerified && (
-                  <span
-                    title="Verified author"
-                    className="inline-flex items-center text-[#9a3412] dark:text-[#ea8c55]"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                  </span>
-                )}
-                {profile.followsViewerBack && !isOwnProfile && (
-                  <span className="px-2 py-0.5 text-[11px] font-medium rounded-md bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">
-                    Follows you
-                  </span>
-                )}
-              </div>
-
-              {profile.username && (
-                <p className="text-xs font-medium text-stone-500 dark:text-stone-400 mt-0.5">
-                  @{profile.username}
-                </p>
-              )}
-
-              {/* Followers / Following / Posts */}
-              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-500 dark:text-stone-400">
+          <ProfileSidebarCard
+            displayName={profile.displayName}
+            username={profile.username}
+            photoUrl={profile.photoUrl}
+            bannerUrl={profile.bannerUrl}
+            emailVerified={profile.emailVerified}
+            followsYou={profile.followsViewerBack && !isOwnProfile}
+            bio={profile.bio || 'Independent writer on blozee.'}
+            skills={profile.skills}
+            stats={[
+              {
+                label: 'Followers',
+                value: profile.followersCount,
+                onClick: () => setActiveTab('followers'),
+              },
+              {
+                label: 'Following',
+                value: profile.followingCount,
+                onClick: () => setActiveTab('following'),
+              },
+              {
+                label: 'Posts',
+                value: posts.length,
+                onClick: () => setActiveTab('posts'),
+              },
+            ]}
+            socialItems={socialItems}
+            actionSlot={
+              isOwnProfile ? (
+                <Link
+                  href="/settings"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-stone-300/80 dark:border-stone-700 bg-white dark:bg-[#161922] text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800/70 transition-colors"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Edit Profile</span>
+                </Link>
+              ) : (
                 <button
                   type="button"
-                  onClick={() => setActiveTab('followers')}
-                  className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
+                  disabled={busyFollowMain}
+                  onClick={() => void handleToggleFollowMain()}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors disabled:opacity-70 ${
+                    profile.followedByMe
+                      ? 'border border-stone-200 dark:border-stone-700 bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-100 hover:bg-stone-200 dark:hover:bg-stone-700'
+                      : 'bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950'
+                  }`}
                 >
-                  <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
-                    {profile.followersCount.toLocaleString()}
-                  </strong>{' '}
-                  Followers
+                  {busyFollowMain ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>{profile.followedByMe ? 'Following' : 'Follow'}</span>
+                    </>
+                  ) : profile.followedByMe ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Following</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>
+                        {profile.followsViewerBack ? 'Follow Back' : 'Follow'}
+                      </span>
+                    </>
+                  )}
                 </button>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('following')}
-                  className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
-                >
-                  <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
-                    {profile.followingCount.toLocaleString()}
-                  </strong>{' '}
-                  Following
-                </button>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('posts')}
-                  className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
-                >
-                  <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
-                    {posts.length.toLocaleString()}
-                  </strong>{' '}
-                  Posts
-                </button>
-              </div>
-
-              {joinedLabel && (
-                <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400">
-                  <Calendar className="w-3.5 h-3.5" />
+              )
+            }
+            metaSlot={
+              joinedLabel ? (
+                <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400">
+                  <Calendar className="w-3 h-3" />
                   <span>Joined {joinedLabel}</span>
                 </p>
-              )}
-
-              {profile.bio ? (
-                <p className="mt-3 text-sm text-stone-600 dark:text-stone-300 leading-relaxed">
-                  {profile.bio}
-                </p>
-              ) : (
-                <p className="mt-3 text-xs text-stone-400 dark:text-stone-500 italic">
-                  Independent writer on blozee.
-                </p>
-              )}
-
-              {profile.skills && profile.skills.length > 0 && (
-                <div className="mt-4 pt-3 border-t border-stone-200/80 dark:border-stone-800">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-2">
-                    Skills
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {profile.skills.map((skill) => (
-                      <span
-                        key={skill}
-                        className="px-2 py-0.5 text-[11px] font-medium rounded-md border border-stone-200 dark:border-stone-700/80 text-stone-700 dark:text-stone-300"
-                      >
-                        {skill}
-                      </span>
-                    ))}
-                  </div>
+              ) : undefined
+            }
+            footerSlot={
+              <>
+                <div className="mt-3.5 pt-3 border-t border-stone-200/80 dark:border-stone-800 flex items-center justify-between text-[11px] text-stone-500 dark:text-stone-400 tabular-nums">
+                  <span className="inline-flex items-center gap-1">
+                    <Eye className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55]" />
+                    {(profile.totalViews ?? 0).toLocaleString()} views
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Heart className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55]" />
+                    {(profile.totalLikes ?? 0).toLocaleString()} likes
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <MessageSquare className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55]" />
+                    {(profile.totalComments ?? 0).toLocaleString()}
+                  </span>
                 </div>
-              )}
-
-              {/* Readership Reach Summary */}
-              <div className="mt-3 pt-3 border-t border-stone-200/80 dark:border-stone-800 flex items-center justify-around text-xs text-stone-500 dark:text-stone-400 tabular-nums">
-                <span className="inline-flex items-center gap-1">
-                  <Eye className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55]" />
-                  {(profile.totalViews ?? 0).toLocaleString()} views
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Heart className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55]" />
-                  {(profile.totalLikes ?? 0).toLocaleString()} likes
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <MessageSquare className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55]" />
-                  {(profile.totalComments ?? 0).toLocaleString()}
-                </span>
-              </div>
-
-              <Link
-                href={`/connections?userId=${profile.id}&tab=followers`}
-                className="mt-4 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-stone-200/90 dark:border-stone-700/80 text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800/70 transition-colors"
-              >
-                <Users className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55]" />
-                <span>Explore Full Network</span>
-              </Link>
-
-              {socialItems.length > 0 && (
-                <div className="mt-4 pt-4 border-t border-stone-200/80 dark:border-stone-800 flex items-center gap-2 flex-wrap">
-                  {socialItems.map(({ label, href, icon: Icon }) => (
-                    <a
-                      key={label}
-                      href={href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={label}
-                      title={label}
-                      className="w-8 h-8 rounded-lg border border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:border-[#9a3412] dark:hover:border-[#ea8c55] hover:text-[#9a3412] dark:hover:text-[#ea8c55] inline-flex items-center justify-center transition-colors"
+                {isOwnProfile && (
+                  <div className="mt-3.5 pt-3.5 border-t border-stone-200/80 dark:border-stone-800">
+                    <Link
+                      href="/profile?compose=1"
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 transition-colors"
                     >
-                      <Icon className="w-3.5 h-3.5" />
-                    </a>
-                  ))}
-                </div>
-              )}
-
-              {isOwnProfile && (
-                <div className="mt-4 pt-4 border-t border-stone-200/80 dark:border-stone-800">
-                  <Link
-                    href="/profile?compose=1"
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 transition-colors"
-                  >
-                    <PenLine className="w-3.5 h-3.5" />
-                    <span>Write New Post</span>
-                  </Link>
-                </div>
-              )}
-            </div>
-          </div>
+                      <PenLine className="w-3.5 h-3.5" />
+                      <span>Write New Post</span>
+                    </Link>
+                  </div>
+                )}
+              </>
+            }
+          />
         </aside>
 
         {/* CENTER COLUMN: New Post Card + User's Posts / Active View */}

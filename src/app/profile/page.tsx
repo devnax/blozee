@@ -33,6 +33,7 @@ import ConfirmDeleteModal from '@/components/ConfirmDeleteModal';
 import FeedPostCard from '@/components/FeedPostCard';
 import InlinePostComposer from '@/components/InlinePostComposer';
 import RepostModal from '@/components/RepostModal';
+import ProfileSidebarCard from '@/components/ProfileSidebarCard';
 import SafeImage from '@/components/SafeImage';
 import { GENERATED_ASSETS } from '@/lib/constants';
 import { getUserProfilePath } from '@/lib/sanitize';
@@ -361,126 +362,42 @@ function ProfileContent() {
       <div className="flex flex-col lg:flex-row items-start gap-6">
         {/* LEFT FIXED/STICKY COLUMN: User Profile Card */}
         <aside className="w-full lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20">
-          <div className="sm:rounded-xl bg-transparent overflow-hidden">
-            <div className="relative h-32 w-full sm:rounded-xl bg-stone-200/40 dark:bg-stone-800/40 overflow-hidden">
-              <SafeImage
-                src={user.bannerUrl || resolveMediaUrl(GENERATED_ASSETS.defaultBanner)}
-                alt={`${user.displayName} banner`}
-                fallbackLabel={user.displayName}
-                className="w-full h-full object-cover"
-              />
-            </div>
-
-            <div className="px-5 pb-5">
-              <div className="-mt-11 mb-3 flex items-end justify-between gap-3 relative z-10">
-                {user.photoUrl ? (
-                  <img
-                    src={user.photoUrl}
-                    alt={user.displayName}
-                    referrerPolicy="no-referrer"
-                    className="w-20 h-20 rounded-full object-cover border-4 border-[#f0f2f5] dark:border-[#0d0f14] shadow-sm bg-[#f0f2f5] dark:bg-[#0d0f14]"
-                  />
-                ) : (
-                  <span className="w-20 h-20 rounded-full border-4 border-[#f0f2f5] dark:border-[#0d0f14] bg-[#9a3412] dark:bg-[#ea8c55] text-white dark:text-stone-950 text-xl font-semibold inline-flex items-center justify-center shadow-sm">
-                    {initials}
-                  </span>
-                )}
-                <Link
-                  href="/settings"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-stone-300/80 dark:border-stone-700 bg-transparent text-stone-800 dark:text-stone-100 hover:bg-stone-200/50 dark:hover:bg-stone-800/70 transition-colors"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                  <span>Edit Profile</span>
-                </Link>
-              </div>
-
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-xl font-semibold text-stone-950 dark:text-stone-50">
-                  {user.displayName}
-                </h1>
-                {user.emailVerified && (
-                  <span
-                    title="Verified author"
-                    className="inline-flex items-center gap-1 text-xs font-medium text-[#9a3412] dark:text-[#ea8c55]"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                  </span>
-                )}
-              </div>
-
-              <p className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5">
-                {user.username ? `@${user.username} · ` : ''}
-                {user.email}
-              </p>
-
-              {/* Followers / Following / Posts */}
-              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-500 dark:text-stone-400">
-                <Link
-                  href="/connections?tab=followers"
-                  className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
-                >
-                  <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
-                    {profileCounts.followersCount.toLocaleString()}
-                  </strong>{' '}
-                  Followers
-                </Link>
-                <span aria-hidden="true">·</span>
-                <Link
-                  href="/connections?tab=following"
-                  className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
-                >
-                  <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
-                    {profileCounts.followingCount.toLocaleString()}
-                  </strong>{' '}
-                  Following
-                </Link>
-                <span aria-hidden="true">·</span>
-                <span>
-                  <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
-                    {publishedPosts.length.toLocaleString()}
-                  </strong>{' '}
-                  Posts
-                </span>
-              </div>
-
-              {user.bio && (
-                <p className="mt-3 text-sm text-stone-600 dark:text-stone-300 leading-relaxed">
-                  {user.bio}
-                </p>
-              )}
-
-              {user.skills && user.skills.length > 0 && (
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {user.skills.map((skill) => (
-                    <span
-                      key={skill}
-                      className="px-2 py-0.5 text-[11px] font-medium rounded-md border border-stone-200 dark:border-stone-700/80 text-stone-700 dark:text-stone-300"
-                    >
-                      {skill}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              {socialItems.length > 0 && (
-                <div className="mt-4 pt-4 border-t border-stone-200/80 dark:border-stone-800 flex items-center gap-2 flex-wrap">
-                  {socialItems.map(({ label, href, icon: Icon }) => (
-                    <a
-                      key={label}
-                      href={href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={label}
-                      title={label}
-                      className="w-8 h-8 rounded-lg border border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:border-[#9a3412] dark:hover:border-[#ea8c55] hover:text-[#9a3412] dark:hover:text-[#ea8c55] inline-flex items-center justify-center transition-colors"
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                    </a>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
+          <ProfileSidebarCard
+            displayName={user.displayName}
+            username={user.username}
+            subtitle={user.email}
+            photoUrl={user.photoUrl}
+            bannerUrl={user.bannerUrl}
+            emailVerified={user.emailVerified}
+            bio={user.bio}
+            skills={user.skills}
+            stats={[
+              {
+                label: 'Followers',
+                value: profileCounts.followersCount,
+                href: '/connections?tab=followers',
+              },
+              {
+                label: 'Following',
+                value: profileCounts.followingCount,
+                href: '/connections?tab=following',
+              },
+              {
+                label: 'Posts',
+                value: publishedPosts.length,
+              },
+            ]}
+            socialItems={socialItems}
+            actionSlot={
+              <Link
+                href="/settings"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-stone-300/80 dark:border-stone-700 bg-white dark:bg-[#161922] text-stone-800 dark:text-stone-100 hover:bg-stone-100 dark:hover:bg-stone-800/70 transition-colors"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Edit Profile</span>
+              </Link>
+            }
+          />
         </aside>
 
         {/* CENTER COLUMN: New Post Card + User's Posts / Active View */}

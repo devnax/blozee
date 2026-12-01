@@ -38,6 +38,7 @@ import PostTemplateRenderer, {
   hasRenderableTemplateContent,
 } from '@/components/PostTemplateRenderer';
 import RepostModal from '@/components/RepostModal';
+import ProfileSidebarCard from '@/components/ProfileSidebarCard';
 import SafeImage from '@/components/SafeImage';
 import SharePostMenu from '@/components/SharePostMenu';
 import { Button } from '@/components/ui/button';
@@ -583,154 +584,66 @@ export default function PostReaderClient({
           {/* LEFT COLUMN: User Profile Card + Author's Other Posts */}
           <aside className="w-full lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20 space-y-5 order-2 lg:order-1">
             {authorProfile && (
-              <div className="sm:rounded-xl bg-transparent overflow-hidden">
-                <div className="h-24 w-full sm:rounded-xl bg-stone-200/40 dark:bg-stone-800/40 overflow-hidden">
-                  <SafeImage
-                    src={
-                      authorProfile.bannerUrl ||
-                      resolveMediaUrl(GENERATED_ASSETS.defaultBanner)
-                    }
-                    alt={`${authorProfile.displayName} banner`}
-                    fallbackLabel={authorProfile.displayName}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-
-                <div className="px-5 pt-0 pb-5">
-                  <div className="-mt-10 mb-3 flex items-end justify-between gap-3 relative z-10">
+              <ProfileSidebarCard
+                displayName={authorProfile.displayName}
+                username={authorProfile.username}
+                photoUrl={authorProfile.photoUrl}
+                bannerUrl={authorProfile.bannerUrl}
+                emailVerified={authorProfile.emailVerified}
+                bio={authorProfile.bio}
+                skills={authorProfile.skills}
+                profileHref={getUserProfilePath(authorProfile)}
+                stats={[
+                  {
+                    label: 'Followers',
+                    value: authorProfile.followersCount,
+                    href: `/connections?userId=${authorProfile.id}&tab=followers`,
+                  },
+                  {
+                    label: 'Following',
+                    value: authorProfile.followingCount,
+                    href: `/connections?userId=${authorProfile.id}&tab=following`,
+                  },
+                  {
+                    label: 'Posts',
+                    value: authorProfile.postsCount,
+                  },
+                ]}
+                socialItems={socialLinks}
+                actionSlot={
+                  isAuthor ? (
                     <Link
-                      href={getUserProfilePath(authorProfile)}
-                      aria-label={`View ${authorProfile.displayName}'s profile`}
+                      href="/profile"
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-300/80 dark:border-stone-700 bg-white dark:bg-[#161922] text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800/60 transition-colors"
                     >
-                      <AvatarCircle
-                        name={authorProfile.displayName}
-                        photo={authorProfile.photoUrl}
-                        size="lg"
-                      />
+                      Your Profile
                     </Link>
-
-                    {isAuthor ? (
-                      <Link
-                        href="/profile"
-                        className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-300/80 dark:border-stone-700 text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800/60 transition-colors"
-                      >
-                        Your Profile
-                      </Link>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={followingBusy}
-                        onClick={() => void handleToggleFollow()}
-                        className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap disabled:opacity-70 ${
-                          authorProfile.followedByMe
-                            ? 'border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-stone-800/60'
-                            : 'bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950'
-                        }`}
-                      >
-                        {followingBusy ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : authorProfile.followedByMe ? (
-                          <Check className="w-3.5 h-3.5" />
-                        ) : (
-                          <UserPlus className="w-3.5 h-3.5" />
-                        )}
-                        <span>
-                          {authorProfile.followedByMe ? 'Following' : 'Follow'}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <Link
-                      href={getUserProfilePath(authorProfile)}
-                      className="text-lg font-semibold text-stone-950 dark:text-stone-50 hover:text-[#9a3412] dark:hover:text-[#ea8c55] hover:underline transition-colors"
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={followingBusy}
+                      onClick={() => void handleToggleFollow()}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap disabled:opacity-70 ${
+                        authorProfile.followedByMe
+                          ? 'border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800/60'
+                          : 'bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950'
+                      }`}
                     >
-                      {authorProfile.displayName}
-                    </Link>
-                    {authorProfile.emailVerified && (
-                      <CheckCircle2
-                        aria-label="Verified author"
-                        className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55] shrink-0"
-                      />
-                    )}
-                  </div>
-
-                  {authorProfile.username && (
-                    <p className="text-xs font-medium text-stone-500 dark:text-stone-400 mt-0.5">
-                      @{authorProfile.username}
-                    </p>
-                  )}
-
-                  {/* Followers / Following / Posts */}
-                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-500 dark:text-stone-400">
-                    <Link
-                      href={`/connections?userId=${authorProfile.id}&tab=followers`}
-                      className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
-                    >
-                      <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
-                        {authorProfile.followersCount.toLocaleString()}
-                      </strong>{' '}
-                      Followers
-                    </Link>
-                    <span aria-hidden="true">·</span>
-                    <Link
-                      href={`/connections?userId=${authorProfile.id}&tab=following`}
-                      className="hover:text-[#9a3412] dark:hover:text-[#ea8c55] transition-colors"
-                    >
-                      <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
-                        {authorProfile.followingCount.toLocaleString()}
-                      </strong>{' '}
-                      Following
-                    </Link>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      <strong className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
-                        {authorProfile.postsCount.toLocaleString()}
-                      </strong>{' '}
-                      Posts
-                    </span>
-                  </div>
-
-                  {authorProfile.bio && (
-                    <p className="mt-3 text-xs text-stone-600 dark:text-stone-300 leading-relaxed">
-                      {authorProfile.bio}
-                    </p>
-                  )}
-
-                  {authorProfile.skills && authorProfile.skills.length > 0 && (
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      {authorProfile.skills.slice(0, 6).map((skill) => (
-                        <span
-                          key={skill}
-                          className="px-2 py-0.5 text-[11px] font-medium rounded-md border border-stone-200 dark:border-stone-700/80 text-stone-700 dark:text-stone-300"
-                        >
-                          {skill}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="mt-4 pt-3 border-t border-stone-200/80 dark:border-stone-800 flex items-center justify-between gap-2">
-                    {socialLinks.length > 0 ? (
-                      <div className="flex items-center gap-2">
-                        {socialLinks.map(({ label, href, icon: Icon }) => (
-                          <a
-                            key={label}
-                            href={href}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            aria-label={label}
-                            title={label}
-                            className="w-8 h-8 rounded-lg border border-stone-300/80 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:border-[#9a3412] dark:hover:border-[#ea8c55] hover:text-[#9a3412] dark:hover:text-[#ea8c55] inline-flex items-center justify-center transition-colors"
-                          >
-                            <Icon className="w-3.5 h-3.5" />
-                          </a>
-                        ))}
-                      </div>
-                    ) : (
-                      <span />
-                    )}
+                      {followingBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : authorProfile.followedByMe ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <UserPlus className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {authorProfile.followedByMe ? 'Following' : 'Follow'}
+                      </span>
+                    </button>
+                  )
+                }
+                footerSlot={
+                  <div className="mt-3 pt-3 border-t border-stone-200/80 dark:border-stone-800">
                     <Link
                       href={getUserProfilePath(authorProfile)}
                       className="text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55] hover:underline whitespace-nowrap"
@@ -738,8 +651,8 @@ export default function PostReaderClient({
                       View Profile →
                     </Link>
                   </div>
-                </div>
-              </div>
+                }
+              />
             )}
 
             {/* Author's Other Posts (Transparent) */}

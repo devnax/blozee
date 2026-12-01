@@ -1024,12 +1024,13 @@ function MediaGalleryBlock({
     const safeIdx = Math.min(carouselIdx, media.length - 1);
     const active = media[safeIdx];
     return (
-      <div className="relative overflow-hidden rounded-xl border border-stone-200 dark:border-stone-800 bg-black">
+      <div className="relative overflow-hidden bg-black">
         {active.kind === 'video' ? (
-          <EditorialVideoPlayer
+          <AmbientMediaFrame
+            kind="video"
             src={active.url}
-            className="w-full"
-            videoClassName="w-full max-h-[420px] object-contain"
+            caption={active.caption}
+            fullWidthOnMobile
           />
         ) : (
           <button
@@ -1040,21 +1041,17 @@ function MediaGalleryBlock({
               e.stopPropagation();
               onExpandImage(active.url, active.caption || '');
             }}
-            className="block w-full aspect-[16/10] bg-stone-100 dark:bg-stone-900 overflow-hidden"
+            className="block w-full text-left"
           >
-            <SafeImage
+            <AmbientMediaFrame
+              kind="image"
               src={active.url}
               alt={active.caption || `Attachment ${safeIdx + 1}`}
               fallbackLabel={active.caption || 'Photo'}
-              className="w-full h-full object-cover"
+              caption={active.caption}
+              fullWidthOnMobile
             />
           </button>
-        )}
-
-        {active.caption && (
-          <p className="px-3 py-1.5 text-xs text-stone-200 bg-black/75 truncate">
-            {active.caption}
-          </p>
         )}
 
         {media.length > 1 && (
@@ -1140,27 +1137,20 @@ function MediaGalleryBlock({
             key={`${item.url}-${idx}`}
             onClick={(e) => e.stopPropagation()}
             className={
-              media.length === 1
+              media.length === 1 || layout === 'stack'
                 ? 'w-full'
-                : layout === 'featured'
-                  ? isFullRow
-                    ? 'col-span-6'
-                    : remaining === 3
-                      ? 'col-span-2'
-                      : 'col-span-3'
-                  : isFullRow && media.length > 1
-                    ? 'col-span-2'
-                    : ''
+                : spanAndAspect
             }
           >
             <AmbientMediaFrame
               kind="video"
               src={item.url}
               caption={item.caption}
-              fullWidthOnMobile={media.length === 1}
+              fullWidthOnMobile={media.length === 1 || layout === 'stack'}
+              className={media.length > 1 && layout !== 'stack' ? 'h-full' : ''}
             />
           </div>
-        ) : media.length === 1 ? (
+        ) : media.length === 1 || layout === 'stack' ? (
           <button
             key={`${item.url}-${idx}`}
             type="button"

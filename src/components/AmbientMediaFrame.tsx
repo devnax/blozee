@@ -115,14 +115,14 @@ export default function AmbientMediaFrame({
           src={resolvedSrc}
           onVideoLoadedData={handleVideoLoadedData}
           className="relative z-10 w-full"
-          videoClassName="w-auto max-w-full max-h-[420px] sm:max-h-[480px] h-auto mx-auto"
+          videoClassName="w-full h-auto max-h-[512px] sm:max-h-[580px] object-contain"
         />
       ) : (
         <SafeImage
           src={resolvedSrc}
           alt={alt}
           fallbackLabel={fallbackLabel}
-          className="relative z-10 block w-auto max-w-full max-h-[420px] sm:max-h-[480px] h-auto mx-auto"
+          className="relative z-10 block w-full h-auto max-h-[512px] sm:max-h-[580px] object-contain mx-auto"
         />
       )}
 
