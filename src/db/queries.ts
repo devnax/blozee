@@ -2782,7 +2782,7 @@ export async function getUserFollowConnections(
           slug: posts.slug,
           content: sql<string>`LEFT(${posts.content}, 200)`,
           publishedAt: posts.publishedAt,
-          metaTitle: sql<string>`COALESCE((SELECT pm.meta_value FROM post_metas pm WHERE pm.post_id = ${posts.id} AND pm.meta_key = 'title' LIMIT 1), '')`,
+          metaTitle: sql<string>`COALESCE((SELECT pm.meta_value FROM post_metas pm WHERE pm.post_id = "posts"."id" AND pm.meta_key = 'title' LIMIT 1), '')`,
         })
         .from(posts)
         .where(and(inArray(posts.authorId, allIds), eq(posts.status, 'published')))
@@ -4588,10 +4588,10 @@ export async function listTrendingWriters(
         bio: users.bio,
         skills: users.skills,
         emailVerified: users.emailVerified,
-        followersCount: sql<number>`(SELECT count(*) FROM user_follows uf WHERE uf.following_id = ${users.id})`,
-        postsCount: sql<number>`(SELECT count(*) FROM posts p WHERE p.author_id = ${users.id} AND p.status = 'published')`,
-        totalViews: sql<number>`COALESCE((SELECT SUM(pc.views_count) FROM posts p JOIN post_counts pc ON pc.post_id = p.id WHERE p.author_id = ${users.id} AND p.status = 'published'), 0)`,
-        totalLikes: sql<number>`COALESCE((SELECT SUM(pc.likes_count) FROM posts p JOIN post_counts pc ON pc.post_id = p.id WHERE p.author_id = ${users.id} AND p.status = 'published'), 0)`,
+        followersCount: sql<number>`(SELECT count(*) FROM user_follows uf WHERE uf.following_id = "users"."id")`,
+        postsCount: sql<number>`(SELECT count(*) FROM posts p WHERE p.author_id = "users"."id" AND p.status = 'published')`,
+        totalViews: sql<number>`COALESCE((SELECT SUM(pc.views_count) FROM posts p JOIN post_counts pc ON pc.post_id = p.id WHERE p.author_id = "users"."id" AND p.status = 'published'), 0)`,
+        totalLikes: sql<number>`COALESCE((SELECT SUM(pc.likes_count) FROM posts p JOIN post_counts pc ON pc.post_id = p.id WHERE p.author_id = "users"."id" AND p.status = 'published'), 0)`,
       })
       .from(users)
       .where(
@@ -4602,10 +4602,10 @@ export async function listTrendingWriters(
       .orderBy(
         desc(
           sql`(
-            (SELECT count(*) FROM user_follows uf WHERE uf.following_id = ${users.id}) * 15 +
-            COALESCE((SELECT SUM(pc.likes_count) FROM posts p JOIN post_counts pc ON pc.post_id = p.id WHERE p.author_id = ${users.id} AND p.status = 'published'), 0) * 3 +
-            COALESCE((SELECT SUM(pc.views_count) FROM posts p JOIN post_counts pc ON pc.post_id = p.id WHERE p.author_id = ${users.id} AND p.status = 'published'), 0) * 0.2 +
-            (SELECT count(*) FROM posts p WHERE p.author_id = ${users.id} AND p.status = 'published') * 8
+            (SELECT count(*) FROM user_follows uf WHERE uf.following_id = "users"."id") * 15 +
+            COALESCE((SELECT SUM(pc.likes_count) FROM posts p JOIN post_counts pc ON pc.post_id = p.id WHERE p.author_id = "users"."id" AND p.status = 'published'), 0) * 3 +
+            COALESCE((SELECT SUM(pc.views_count) FROM posts p JOIN post_counts pc ON pc.post_id = p.id WHERE p.author_id = "users"."id" AND p.status = 'published'), 0) * 0.2 +
+            (SELECT count(*) FROM posts p WHERE p.author_id = "users"."id" AND p.status = 'published') * 8
           )`
         )
       )
@@ -5346,9 +5346,9 @@ export async function getAdminDashboardBundle(days = 14): Promise<AdminDashboard
         pushNotificationsEnabled: users.pushNotificationsEnabled,
         isSuspended: users.isSuspended,
         createdAt: users.createdAt,
-        followersCount: sql<number>`(SELECT count(*) FROM user_follows uf WHERE uf.following_id = ${users.id})`,
-        followingCount: sql<number>`(SELECT count(*) FROM user_follows uf WHERE uf.follower_id = ${users.id})`,
-        commentsCount: sql<number>`(SELECT count(*) FROM post_comments pc WHERE pc.author_id = ${users.id})`,
+        followersCount: sql<number>`(SELECT count(*) FROM user_follows uf WHERE uf.following_id = "users"."id")`,
+        followingCount: sql<number>`(SELECT count(*) FROM user_follows uf WHERE uf.follower_id = "users"."id")`,
+        commentsCount: sql<number>`(SELECT count(*) FROM post_comments pc WHERE pc.author_id = "users"."id")`,
       })
       .from(users)
       .orderBy(desc(users.createdAt)),
