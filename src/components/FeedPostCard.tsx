@@ -108,6 +108,7 @@ interface FeedPostCardProps {
   busyLike?: boolean;
   busySave?: boolean;
   busyFollow?: boolean;
+  hideFollowButton?: boolean;
   editHref?: string;
   onEdit?: (post: BlogPost) => void;
   onDelete?: (post: BlogPost) => void;
@@ -172,6 +173,7 @@ export default function FeedPostCard({
   busyLike = false,
   busySave = false,
   busyFollow = false,
+  hideFollowButton = false,
   editHref,
   onEdit,
   onDelete,
@@ -321,7 +323,7 @@ export default function FeedPostCard({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {!isOwnPost && !post.authorFollowedByMe && (
+          {!hideFollowButton && !isOwnPost && !post.authorFollowedByMe && (
             <Button
               type="button"
               size="xs"
