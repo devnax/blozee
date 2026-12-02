@@ -1,23 +1,11 @@
+import LeftNavSidebar from '@/components/LeftNavSidebar';
+
 export default function HomeLoading() {
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+    <div className="max-w-7xl mx-auto px-0 sm:px-6 py-0 sm:py-6">
       <div className="flex flex-col lg:flex-row items-start gap-6">
-        {/* LEFT SIDEBAR SKELETON: Matches Profile-Related Menu */}
-        <aside className="hidden lg:block lg:w-64 xl:w-72 shrink-0 space-y-2 animate-pulse">
-          <div className="flex items-center gap-3 px-2 py-2 mb-2">
-            <div className="w-10 h-10 rounded-full bg-stone-200 dark:bg-stone-800 shrink-0" />
-            <div className="space-y-1.5 flex-1">
-              <div className="h-3.5 w-28 rounded bg-stone-200 dark:bg-stone-800" />
-              <div className="h-3 w-20 rounded bg-stone-200/70 dark:bg-stone-800/70" />
-            </div>
-          </div>
-          {[1, 2, 3, 4, 5, 6].map((i) => (
-            <div
-              key={i}
-              className="h-9 w-full rounded-xl bg-stone-200/70 dark:bg-stone-800/70"
-            />
-          ))}
-        </aside>
+        {/* LEFT SIDEBAR: Stable real sidebar (no loading skeleton) */}
+        <LeftNavSidebar />
 
         {/* CENTER FEED SKELETON: Matches Quick Composer + FeedPostCard */}
         <main className="flex-1 min-w-0 w-full space-y-5">
@@ -90,12 +78,8 @@ export default function HomeLoading() {
           ))}
         </main>
 
-        {/* RIGHT SIDEBAR SKELETON: Matches Trending Writers List */}
+        {/* RIGHT SIDEBAR SKELETON: Matches Writers List */}
         <aside className="hidden lg:block lg:w-64 xl:w-72 shrink-0 space-y-4 bg-transparent p-2 sm:p-3 animate-pulse">
-          <div className="flex items-center justify-between mb-4">
-            <div className="h-4 w-32 rounded bg-stone-200/80 dark:bg-stone-800/80" />
-            <div className="h-3.5 w-12 rounded bg-stone-200/70 dark:bg-stone-800/70" />
-          </div>
           <div className="divide-y divide-stone-200/80 dark:divide-stone-800/80">
             {[1, 2, 3, 4, 5].map((i) => (
               <div
@@ -107,10 +91,9 @@ export default function HomeLoading() {
                   <div className="space-y-1.5 flex-1">
                     <div className="h-3.5 w-28 rounded bg-stone-200/80 dark:bg-stone-800/80" />
                     <div className="h-3 w-20 rounded bg-stone-200/60 dark:bg-stone-800/60" />
-                    <div className="h-2.5 w-24 rounded bg-stone-200/60 dark:bg-stone-800/60" />
                   </div>
                 </div>
-                <div className="w-16 h-7 rounded-lg bg-stone-200/80 dark:bg-stone-800/80 shrink-0" />
+                <div className="w-8 h-8 rounded-full bg-stone-200/80 dark:bg-stone-800/80 shrink-0" />
               </div>
             ))}
           </div>
