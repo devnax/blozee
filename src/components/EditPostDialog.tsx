@@ -4,7 +4,6 @@ import InlinePostComposer from '@/components/InlinePostComposer';
 import {
   Dialog,
   DialogContent,
-  DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
 import type { BlogPost } from '@/lib/types';
@@ -27,12 +26,11 @@ export default function EditPostDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-5">
-        <DialogHeader>
-          <DialogTitle className="text-base font-semibold">
-            Edit Post
-          </DialogTitle>
-        </DialogHeader>
+      <DialogContent
+        showCloseButton={false}
+        className="sm:max-w-2xl max-h-[90vh] overflow-y-auto p-0 border-0 bg-transparent dark:bg-transparent shadow-none gap-0 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+      >
+        <DialogTitle className="sr-only">Edit Post</DialogTitle>
         {post && (
           <InlinePostComposer
             editPost={post}

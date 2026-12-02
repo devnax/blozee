@@ -1,21 +1,17 @@
 'use client';
 
 import {
-  ArrowLeft,
-  BarChart3,
   Bell,
   CheckCircle2,
-  Compass,
-  Eye,
   Github,
   Globe,
   ImagePlus,
+  KeyRound,
   Linkedin,
   LogOut,
   Mail,
   MailWarning,
   Pencil,
-  PenLine,
   Plus,
   RotateCcw,
   Send,
@@ -23,7 +19,7 @@ import {
   Sparkles,
   Twitter,
   Upload,
-  Users,
+  User,
   X,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -31,6 +27,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
 import ImageEditorModal from '@/components/ImageEditorModal';
+import LeftNavSidebar from '@/components/LeftNavSidebar';
 import SafeImage from '@/components/SafeImage';
 import { GENERATED_ASSETS, VALIDATION_LIMITS } from '@/lib/constants';
 import { getUserProfilePath, uploadImageToR2 } from '@/lib/sanitize';
@@ -95,6 +92,14 @@ export default function SettingsPage() {
   const [mfaUri, setMfaUri] = useState('');
   const [mfaCode, setMfaCode] = useState('');
   const [mfaDisableCode, setMfaDisableCode] = useState('');
+  const [activeSection, setActiveSection] = useState<string>('general');
+
+  // Change password via email confirmation
+  const [passwordChangeStep, setPasswordChangeStep] = useState<'idle' | 'confirm'>('idle');
+  const [passwordToken, setPasswordToken] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordBusy, setPasswordBusy] = useState(false);
 
   // Admin signup email alerts
   const [alertEnabled, setAlertEnabled] = useState(true);
@@ -111,6 +116,21 @@ export default function SettingsPage() {
       router.replace('/auth?mode=login');
     }
   }, [authLoading, router, user]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const sec = params.get('section');
+    const tok = params.get('passwordToken');
+    if (sec && ['general', 'skills', 'socials', 'notifications', 'security', 'alerts'].includes(sec)) {
+      setActiveSection(sec);
+    }
+    if (tok) {
+      setActiveSection('security');
+      setPasswordToken(tok);
+      setPasswordChangeStep('confirm');
+    }
+  }, []);
 
   useEffect(() => {
     if (!user) return;
@@ -411,6 +431,74 @@ export default function SettingsPage() {
     setMessage('Two-factor authentication disabled.');
   };
 
+  const handleRequestPasswordChangeEmail = async () => {
+    setPasswordBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const res = await apiFetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'request' }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        emailSent?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.emailSent) {
+        setError(data.error || 'Unable to send password confirmation email.');
+        return;
+      }
+      setPasswordChangeStep('confirm');
+      setMessage(
+        `Confirmation email sent to ${user.email}. Check your inbox, paste the confirmation token (or click the link), and enter your new password.`
+      );
+    } finally {
+      setPasswordBusy(false);
+    }
+  };
+
+  const handleConfirmPasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setMessage('');
+    if (newPassword.length < 8) {
+      setError('New password must be at least 8 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setPasswordBusy(true);
+    try {
+      const res = await apiFetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'confirm',
+          token: passwordToken,
+          newPassword,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        updated?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.updated) {
+        setError(data.error || 'Unable to update password.');
+        return;
+      }
+      setPasswordChangeStep('idle');
+      setPasswordToken('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setMessage('Your password has been updated.');
+    } finally {
+      setPasswordBusy(false);
+    }
+  };
+
   const handleSaveSignupAlertSettings = async (nextEnabledOverride?: boolean) => {
     setAlertSaving(true);
     setError('');
@@ -485,133 +573,80 @@ export default function SettingsPage() {
     }
   };
 
-  const previewInitials =
-    (displayName || user.displayName)
-      ?.split(/\s+/)
-      .slice(0, 2)
-      .map((part) => part[0]?.toUpperCase() || '')
-      .join('') || 'B';
+  const scrollToSection = (sectionId: string) => {
+    setActiveSection(sectionId);
+    setError('');
+    setMessage('');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const settingsMenuItems = [
+    { id: 'general', label: 'General', icon: User },
+    { id: 'skills', label: 'Skills & Expertise', icon: Sparkles },
+    { id: 'socials', label: 'Social Links', icon: Globe },
+    { id: 'notifications', label: 'Notifications', icon: Bell },
+    { id: 'security', label: 'Security & 2FA', icon: ShieldCheck },
+    ...(isAdminUser ? [{ id: 'alerts', label: 'Signup Alerts', icon: Mail }] : []),
+  ];
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+    <div className="max-w-7xl mx-auto px-0 sm:px-6 py-0 sm:py-6">
       <div className="flex flex-col lg:flex-row items-start gap-6">
-        {/* LEFT COLUMN: User Profile Card */}
-        <aside className="hidden lg:block lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20 space-y-4">
-          <div className="rounded-xl bg-transparent overflow-hidden">
-            <div className="h-24 w-full rounded-xl bg-stone-200/40 dark:bg-stone-800/40 overflow-hidden">
-              <SafeImage
-                key={bannerUrl || user.bannerUrl || 'default-banner'}
-                src={resolveMediaUrl(bannerUrl || user.bannerUrl || GENERATED_ASSETS.defaultBanner)}
-                alt={displayName || user.displayName}
-                fallbackLabel={displayName || user.displayName}
-                className="w-full h-full object-cover"
-              />
-            </div>
-            <div className="px-5 pb-5">
-              <div className="-mt-10 mb-3 relative z-10">
-                {photoUrl || user.photoUrl ? (
-                  <img
-                    src={resolveMediaUrl(photoUrl || user.photoUrl)}
-                    alt={displayName || user.displayName}
-                    referrerPolicy="no-referrer"
-                    className="w-20 h-20 rounded-full object-cover border-4 border-[#f0f2f5] dark:border-[#0d0f14] bg-[#f0f2f5] dark:bg-[#0d0f14] shadow-sm"
-                  />
-                ) : (
-                  <span className="w-20 h-20 rounded-full border-4 border-[#f0f2f5] dark:border-[#0d0f14] bg-[#9a3412] dark:bg-[#ea8c55] text-white dark:text-stone-950 text-xl font-semibold inline-flex items-center justify-center shadow-sm">
-                    {previewInitials}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <p className="text-lg font-semibold text-stone-950 dark:text-stone-50 truncate">
-                  {displayName || user.displayName}
-                </p>
-                {user.emailVerified && (
-                  <CheckCircle2 className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55] shrink-0" />
-                )}
-              </div>
-              <p className="text-xs text-stone-500 dark:text-stone-400 truncate mt-0.5">
-                {username ? `@${username} · ` : ''}
-                {user.email}
-              </p>
-              {bio && (
-                <p className="mt-2.5 text-xs text-stone-600 dark:text-stone-300 leading-relaxed line-clamp-3">
-                  {bio}
-                </p>
-              )}
-              {skills.length > 0 && (
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {skills.slice(0, 6).map((skill) => (
-                    <span
-                      key={skill}
-                      className="px-2 py-0.5 text-[11px] font-medium rounded-md border border-stone-200 dark:border-stone-700/80 text-stone-700 dark:text-stone-300"
-                    >
-                      {skill}
-                    </span>
-                  ))}
-                </div>
-              )}
-              <Link
-                href={getUserProfilePath(user)}
-                className="mt-4 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-stone-200/90 dark:border-stone-700/80 text-stone-700 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800/70 transition-colors"
-              >
-                <Eye className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55]" />
-                <span>View Public Profile</span>
-              </Link>
-            </div>
-          </div>
-        </aside>
+        {/* LEFT COLUMN: Same Left Navigation Sidebar as Home */}
+        <LeftNavSidebar />
 
-        {/* CENTER COLUMN: Settings Forms */}
-        <main className="flex-1 min-w-0 w-full space-y-6">
-          {/* Header */}
-          <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-stone-200 dark:border-stone-800">
-            <div>
-              <Link
-                href="/profile"
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-500 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-100 mb-2 lg:hidden"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Back to Profile
-              </Link>
-              <h1 className="text-2xl sm:text-3xl font-semibold text-stone-950 dark:text-stone-50">
-                Account &amp; Profile Settings
-              </h1>
-              <p className="text-sm text-stone-500 dark:text-stone-400 mt-1">
-                Update your banner, photo, bio, skills, social links, alerts, and security
-              </p>
-            </div>
-
-            <button
-              type="button"
-              onClick={async () => {
-                await signOut();
-                router.push('/');
-              }}
-              className="lg:hidden inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922] text-stone-800 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800 transition-colors"
-            >
-              <LogOut className="w-4 h-4" />
-              Sign Out
-            </button>
+        {/* CENTER COLUMN: Active Settings Tab Content */}
+        <main className="flex-1 min-w-0 w-full space-y-4">
+          {/* Mobile Section Quick Pills */}
+          <div className="flex lg:hidden items-center gap-1.5 overflow-x-auto px-3 pt-3 sm:px-0 sm:pt-0 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {settingsMenuItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => scrollToSection(item.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition-colors ${
+                    isActive
+                      ? 'border-[#9a3412] dark:border-[#ea8c55] bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55]'
+                      : 'border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161922] text-stone-600 dark:text-stone-300'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
           </div>
 
       {error && (
-        <div className="p-3.5 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-sm text-red-700 dark:text-red-300">
+        <div className="mx-3 sm:mx-0 p-3.5 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-sm text-red-700 dark:text-red-300">
           {error}
         </div>
       )}
 
       {message && (
-        <div className="p-3.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 text-sm text-emerald-800 dark:text-emerald-300">
+        <div className="mx-3 sm:mx-0 p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 text-sm text-emerald-800 dark:text-emerald-300">
           {message}
         </div>
       )}
 
-      {/* Full Profile Edit Form */}
+      {/* TAB 1: GENERAL & PROFILE DETAILS */}
+      {activeSection === 'general' && (
       <form
+        id="general"
         onSubmit={handleSaveProfile}
-        className="p-6 sm:p-7 rounded-2xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] space-y-6"
+        className="p-5 sm:p-6 rounded-none sm:rounded-xl border-x-0 border-y sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] space-y-6"
       >
+        <div className="flex items-center gap-2 pb-2 border-b border-stone-200/80 dark:border-stone-800">
+          <User className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55]" />
+          <h2 className="text-sm font-semibold text-stone-950 dark:text-stone-100">
+            General &amp; Profile Details
+          </h2>
+        </div>
         {/* Banner Upload */}
         <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -840,12 +875,35 @@ export default function SettingsPage() {
           />
         </div>
 
-        {/* Skills & Expertise */}
-        <div id="skills" className="scroll-mt-24 pt-2 border-t border-stone-200/80 dark:border-stone-800 space-y-3">
-          <div className="flex items-center justify-between gap-2">
+        <div className="pt-2 flex items-center justify-end gap-3 border-t border-stone-200/80 dark:border-stone-800">
+          <Link
+            href="/profile"
+            className="px-4 py-2 text-sm font-medium rounded-lg border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800 transition-colors"
+          >
+            View Profile
+          </Link>
+          <button
+            type="submit"
+            disabled={saving}
+            className="px-5 py-2 text-sm font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 disabled:opacity-50 transition-colors"
+          >
+            {saving ? 'Saving...' : 'Save Changes'}
+          </button>
+        </div>
+      </form>
+      )}
+
+      {/* TAB 2: SKILLS & EXPERTISE */}
+      {activeSection === 'skills' && (
+        <form
+          id="skills"
+          onSubmit={handleSaveProfile}
+          className="p-5 sm:p-6 rounded-none sm:rounded-xl border-x-0 border-y sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] space-y-4"
+        >
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-stone-200/80 dark:border-stone-800">
             <label
               htmlFor="profile-skills-input"
-              className="flex items-center gap-1.5 text-sm font-semibold text-stone-950 dark:text-stone-100"
+              className="flex items-center gap-2 text-sm font-semibold text-stone-950 dark:text-stone-100"
             >
               <Sparkles className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55]" />
               <span>Skills &amp; Expertise</span>
@@ -939,13 +997,31 @@ export default function SettingsPage() {
               </button>
             ))}
           </div>
-        </div>
+          <div className="pt-3 flex items-center justify-end border-t border-stone-200/80 dark:border-stone-800">
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-5 py-2 text-sm font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 disabled:opacity-50 transition-colors"
+            >
+              {saving ? 'Saving...' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      )}
 
-        {/* Social Links */}
-        <div id="social" className="scroll-mt-24 pt-2 border-t border-stone-200/80 dark:border-stone-800 space-y-4">
-          <h2 className="text-sm font-semibold text-stone-950 dark:text-stone-100">
-            Social Links
-          </h2>
+      {/* TAB 3: SOCIAL LINKS */}
+      {activeSection === 'socials' && (
+        <form
+          id="socials"
+          onSubmit={handleSaveProfile}
+          className="p-5 sm:p-6 rounded-none sm:rounded-xl border-x-0 border-y sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] space-y-5"
+        >
+          <div className="flex items-center gap-2 pb-2 border-b border-stone-200/80 dark:border-stone-800">
+            <Globe className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55]" />
+            <h2 className="text-sm font-semibold text-stone-950 dark:text-stone-100">
+              Social Links
+            </h2>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="flex items-center gap-1.5 text-xs font-medium text-stone-600 dark:text-stone-400 mb-1.5">
@@ -1007,15 +1083,7 @@ export default function SettingsPage() {
               />
             </div>
           </div>
-        </div>
-
-        <div className="pt-2 flex items-center justify-end gap-3">
-          <Link
-            href="/profile"
-            className="px-4 py-2 text-sm font-medium rounded-lg border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800 transition-colors"
-          >
-            View Profile
-          </Link>
+        <div className="pt-2 flex items-center justify-end gap-3 border-t border-stone-200/80 dark:border-stone-800">
           <button
             type="submit"
             disabled={saving}
@@ -1025,9 +1093,12 @@ export default function SettingsPage() {
           </button>
         </div>
       </form>
+      )}
 
-      {/* Email Verification */}
-      <section className="p-5 rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] flex flex-wrap items-center justify-between gap-4">
+      {/* TAB 4: NOTIFICATIONS & EMAIL VERIFICATION */}
+      {activeSection === 'notifications' && (
+      <div id="notifications" className="space-y-4">
+      <section className="p-5 rounded-none sm:rounded-xl border-x-0 border-y sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           {user.emailVerified ? (
             <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -1068,7 +1139,7 @@ export default function SettingsPage() {
       </section>
 
       {/* Push Notifications */}
-      <section className="p-5 rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] flex flex-wrap items-center justify-between gap-4">
+      <section className="p-5 rounded-none sm:rounded-xl border-x-0 border-y sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <Bell className="w-5 h-5 text-[#9a3412] dark:text-[#ea8c55] shrink-0" />
           <div>
@@ -1106,10 +1177,12 @@ export default function SettingsPage() {
           {user.pushNotificationsEnabled ? 'Enabled (Click to Mute)' : 'Enable Alerts'}
         </button>
       </section>
+      </div>
+      )}
 
-      {/* Admin: New Account Signup Email Alerts */}
-      {user.isAdmin && (
-        <section className="p-6 rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] space-y-5">
+      {/* TAB 5: ADMIN SIGNUP EMAIL ALERTS */}
+      {activeSection === 'alerts' && user.isAdmin && (
+        <section id="alerts" className="p-6 rounded-none sm:rounded-xl border-x-0 border-y sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] space-y-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="flex items-start gap-3">
               <Mail className="w-5 h-5 text-[#9a3412] dark:text-[#ea8c55] shrink-0 mt-0.5" />
@@ -1248,8 +1321,122 @@ export default function SettingsPage() {
         </section>
       )}
 
-      {/* Two-Factor Authentication */}
-      <section className="p-6 rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922]">
+      {/* TAB 6: SECURITY (PASSWORD CHANGE VIA EMAIL + TWO-FACTOR AUTHENTICATION) */}
+      {activeSection === 'security' && (
+      <div id="security" className="space-y-4">
+      <section className="p-6 rounded-none sm:rounded-xl border-x-0 border-y sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922]">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <KeyRound className="w-5 h-5 text-[#9a3412] dark:text-[#ea8c55] shrink-0" />
+            <div>
+              <h2 className="text-base font-semibold text-stone-950 dark:text-stone-100">
+                Change Password
+              </h2>
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                Confirm via your email ({user.email}) before setting a new password.
+              </p>
+            </div>
+          </div>
+
+          {passwordChangeStep === 'idle' && (
+            <button
+              type="button"
+              disabled={passwordBusy}
+              onClick={() => void handleRequestPasswordChangeEmail()}
+              className="px-4 py-2 text-xs font-semibold rounded-lg border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800 disabled:opacity-50 transition-colors"
+            >
+              {passwordBusy ? 'Sending Email...' : 'Send Confirmation Email'}
+            </button>
+          )}
+        </div>
+
+        {passwordChangeStep === 'confirm' && (
+          <form
+            onSubmit={handleConfirmPasswordChange}
+            className="mt-5 pt-5 border-t border-stone-200 dark:border-stone-800 space-y-4"
+          >
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-medium text-stone-600 dark:text-stone-400">
+                  Email Confirmation Token
+                </label>
+                <button
+                  type="button"
+                  disabled={passwordBusy}
+                  onClick={() => void handleRequestPasswordChangeEmail()}
+                  className="text-xs font-medium text-[#9a3412] dark:text-[#ea8c55] hover:underline disabled:opacity-50"
+                >
+                  Resend email
+                </button>
+              </div>
+              <input
+                type="text"
+                value={passwordToken}
+                onChange={(e) => setPasswordToken(e.target.value)}
+                placeholder="Paste confirmation token from your email"
+                required
+                className="w-full px-3.5 py-2 text-xs font-mono rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50/70 dark:bg-[#101216] text-stone-900 dark:text-stone-100 focus:outline-none focus:border-[#9a3412] dark:focus:border-[#ea8c55]"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-stone-600 dark:text-stone-400 mb-1.5">
+                  New Password (8+ characters)
+                </label>
+                <input
+                  type="password"
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Enter new password"
+                  required
+                  className="w-full px-3.5 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50/70 dark:bg-[#101216] text-stone-900 dark:text-stone-100 focus:outline-none focus:border-[#9a3412] dark:focus:border-[#ea8c55]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-stone-600 dark:text-stone-400 mb-1.5">
+                  Confirm New Password
+                </label>
+                <input
+                  type="password"
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Confirm new password"
+                  required
+                  className="w-full px-3.5 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50/70 dark:bg-[#101216] text-stone-900 dark:text-stone-100 focus:outline-none focus:border-[#9a3412] dark:focus:border-[#ea8c55]"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="submit"
+                disabled={passwordBusy}
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 disabled:opacity-50 transition-colors"
+              >
+                {passwordBusy ? 'Updating...' : 'Confirm & Update Password'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPasswordChangeStep('idle');
+                  setPasswordToken('');
+                  setNewPassword('');
+                  setConfirmPassword('');
+                }}
+                className="text-xs text-stone-500 hover:underline"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
+
+      <section className="p-6 rounded-none sm:rounded-xl border-x-0 border-y sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922]">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <ShieldCheck className="w-5 h-5 text-[#9a3412] dark:text-[#ea8c55]" />
@@ -1350,59 +1537,51 @@ export default function SettingsPage() {
           </form>
         )}
       </section>
+      </div>
+      )}
         </main>
 
-        {/* RIGHT STICKY MENU COLUMN */}
-        <aside className="hidden lg:block lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20 space-y-5 bg-transparent">
-          <div className="space-y-1">
-            <p className="px-3.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-              Account Menu
-            </p>
-            <Link
-              href="/profile"
-              className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors"
-            >
-              <ArrowLeft className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55] shrink-0" />
-              <span>Your Profile</span>
-            </Link>
-            <Link
-              href="/profile?compose=1"
-              className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors"
-            >
-              <PenLine className="w-4 h-4 shrink-0" />
-              <span>Write New Post</span>
-            </Link>
-            <Link
-              href="/connections?tab=followers"
-              className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors"
-            >
-              <Users className="w-4 h-4 shrink-0" />
-              <span>Followers &amp; Following</span>
-            </Link>
-            <Link
-              href="/analytics"
-              className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors"
-            >
-              <BarChart3 className="w-4 h-4 shrink-0" />
-              <span>Analytics</span>
-            </Link>
-            <Link
-              href="/notifications"
-              className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors"
-            >
-              <Bell className="w-4 h-4 shrink-0" />
-              <span>Notifications</span>
-            </Link>
-            <Link
-              href="/"
-              className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors"
-            >
-              <Compass className="w-4 h-4 shrink-0" />
-              <span>Discover Feed</span>
-            </Link>
-          </div>
+        {/* RIGHT STICKY SETTINGS SECTION MENU */}
+        <aside className="hidden lg:block lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20 space-y-4 bg-transparent">
+          <nav aria-label="Settings sections" className="space-y-0.5">
+            {settingsMenuItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => scrollToSection(item.id)}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-left transition-colors ${
+                    isActive
+                      ? 'bg-stone-200/80 dark:bg-stone-800 text-stone-950 dark:text-stone-50'
+                      : 'text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-200/60 dark:hover:bg-stone-800/70'
+                  }`}
+                >
+                  <Icon
+                    className="w-5 h-5 text-[#9a3412] dark:text-[#ea8c55] shrink-0"
+                    strokeWidth={2.25}
+                  />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
 
-          <div className="pt-4 border-t border-stone-200/80 dark:border-stone-800/80">
+          <div
+            role="separator"
+            className="mx-2 border-t border-stone-200/90 dark:border-stone-800"
+          />
+
+          <div className="space-y-0.5">
+            <Link
+              href={getUserProfilePath(user)}
+              className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-200/60 dark:hover:bg-stone-800/70 transition-colors"
+            >
+              <User className="w-5 h-5 text-[#9a3412] dark:text-[#ea8c55] shrink-0" strokeWidth={2.25} />
+              <span>View Public Profile</span>
+            </Link>
+
             <button
               type="button"
               onClick={async () => {
@@ -1411,7 +1590,7 @@ export default function SettingsPage() {
               }}
               className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
             >
-              <LogOut className="w-4 h-4 shrink-0" />
+              <LogOut className="w-5 h-5 shrink-0" strokeWidth={2.25} />
               <span>Sign Out</span>
             </button>
           </div>

@@ -60,12 +60,15 @@ export default function LeftNavSidebar() {
     { label: 'Followers', href: '/followers', icon: Users },
     { label: 'Saved', href: '/u/saved', icon: Bookmark },
     { label: 'Liked', href: '/u/liked', icon: Heart },
-    { label: 'Analytics', href: '/u/analytics', icon: BarChart3 },
+  ];
+
+  const workItems = [
+    { label: 'Jobs', href: '/u/jobs', icon: Briefcase },
+    { label: 'Courses', href: '/u/courses', icon: GraduationCap },
   ];
 
   const secondaryItems = [
-    { label: 'Jobs', href: '/u/jobs', icon: Briefcase },
-    { label: 'Courses', href: '/u/courses', icon: GraduationCap },
+    { label: 'Analytics', href: '/u/analytics', icon: BarChart3 },
     { label: 'Activities', href: '/u/activities', icon: Activity },
     { label: 'Settings', href: '/settings', icon: Settings },
   ];
@@ -140,6 +143,11 @@ export default function LeftNavSidebar() {
         {user ? (
           <>
             {primaryItems.map(renderItem)}
+            <div
+              role="separator"
+              className="my-2.5 mx-2 border-t border-stone-200/90 dark:border-stone-800"
+            />
+            {workItems.map(renderItem)}
             <div
               role="separator"
               className="my-2.5 mx-2 border-t border-stone-200/90 dark:border-stone-800"

@@ -746,21 +746,24 @@ export async function createAuthVerificationToken(
 
 export async function consumeAuthVerificationToken(
   rawToken: string,
-  type: 'email_verify' | 'password_reset'
+  type: 'email_verify' | 'password_reset',
+  expectedUserId?: number
 ): Promise<number | null> {
   try {
     const tokenHashValue = hashToken(rawToken.trim());
+    const conditions = [
+      eq(authTokens.tokenHash, tokenHashValue),
+      eq(authTokens.type, type),
+      isNull(authTokens.usedAt),
+      gte(authTokens.expiresAt, new Date()),
+    ];
+    if (expectedUserId) {
+      conditions.push(eq(authTokens.userId, expectedUserId));
+    }
     const [record] = await db
       .select()
       .from(authTokens)
-      .where(
-        and(
-          eq(authTokens.tokenHash, tokenHashValue),
-          eq(authTokens.type, type),
-          isNull(authTokens.usedAt),
-          gte(authTokens.expiresAt, new Date())
-        )
-      )
+      .where(and(...conditions))
       .limit(1);
 
     if (!record) return null;

@@ -125,6 +125,7 @@ interface InlinePostComposerProps {
   hideCourseTemplate?: boolean;
   defaultExpanded?: boolean;
   initialTemplate?: 'post' | 'product' | 'article' | 'course' | 'jobs';
+  lockedTemplate?: 'post' | 'product' | 'jobs';
   expandTrigger?: number;
   editPost?: BlogPost | null;
   onCreated?: (post: BlogPost) => void;
@@ -269,6 +270,7 @@ export default function InlinePostComposer({
   hideCourseTemplate = false,
   defaultExpanded = false,
   initialTemplate = 'post',
+  lockedTemplate,
   expandTrigger = 0,
   editPost = null,
   onCreated,
@@ -286,7 +288,7 @@ export default function InlinePostComposer({
   );
   const [template, setTemplate] = useState<
     'post' | 'product' | 'article' | 'course' | 'jobs'
-  >(initialTemplate);
+  >(lockedTemplate || initialTemplate);
 
   // Visibility & Schedule
   const [visibility, setVisibility] = useState<PostVisibility>('public');
@@ -647,6 +649,7 @@ export default function InlinePostComposer({
   const handleSelectTemplate = (
     next: 'post' | 'product' | 'article' | 'course' | 'jobs'
   ) => {
+    if (lockedTemplate && next !== lockedTemplate) return;
     if (mode === 'feed') {
       if (next === 'article') {
         if (!ensureAuthForExpand()) return;
@@ -885,7 +888,7 @@ export default function InlinePostComposer({
     draftPostIdRef.current = null;
     setDraftPostId(null);
     setError('');
-    setTemplate('post');
+    setTemplate(lockedTemplate || (initialTemplate === 'course' ? 'post' : initialTemplate));
   };
 
   const prevEditPostIdRef = useRef<number | null>(null);
@@ -1373,6 +1376,9 @@ export default function InlinePostComposer({
       .map((part) => part[0]?.toUpperCase() || '')
       .join('') || 'B';
 
+  const activeLockedTemplate = lockedTemplate;
+  const triggerTemplate = activeLockedTemplate || initialTemplate || 'post';
+
   const templateButtons = [
     { id: 'post' as const, label: 'Post', icon: MessageSquareText },
     { id: 'product' as const, label: 'Product', icon: ShoppingBag },
@@ -1380,7 +1386,7 @@ export default function InlinePostComposer({
       ? [{ id: 'course' as const, label: 'Course', icon: GraduationCap }]
       : []),
     { id: 'jobs' as const, label: 'Jobs', icon: Briefcase },
-  ];
+  ].filter((item) => !activeLockedTemplate || item.id === activeLockedTemplate);
 
   const visibilityLabel =
     visibility === 'only_me'
@@ -1421,15 +1427,23 @@ export default function InlinePostComposer({
               type="button"
               onClick={() => {
                 if (!ensureAuthForExpand()) return;
-                setTemplate('post');
+                setTemplate(triggerTemplate);
                 setExpanded(true);
                 setTimeout(() => lexicalEditorRef.current?.focus(), 40);
               }}
               className="flex-1 text-left px-4 py-2.5 rounded-full border border-stone-200 dark:border-stone-700/80 bg-[#f0f2f5] dark:bg-[#0d0f14] hover:bg-stone-200/70 dark:hover:bg-[#1e222d] text-sm text-stone-500 dark:text-stone-400 transition-colors"
             >
-              {user
-                ? `What's on your mind, ${firstName}?`
-                : 'Share a post, product, course, or job...'}
+              {triggerTemplate === 'jobs'
+                ? user
+                  ? `Publish a job opening, ${firstName}...`
+                  : 'Publish a job opening for your team...'
+                : triggerTemplate === 'product'
+                  ? user
+                    ? `Publish a product or service, ${firstName}...`
+                    : 'Publish a product, digital good, or service...'
+                  : user
+                    ? `What's on your mind, ${firstName}?`
+                    : 'Share a post, product, course, or job...'}
             </button>
           </div>
 
@@ -3170,7 +3184,11 @@ export default function InlinePostComposer({
                         ? 'Save Topic'
                         : scheduledAt
                           ? 'Schedule'
-                          : 'Post'}
+                          : activeLockedTemplate === 'jobs'
+                            ? 'Post Job'
+                            : activeLockedTemplate === 'product'
+                              ? 'Post Product'
+                              : 'Post'}
                   </span>
                 </Button>
               </div>

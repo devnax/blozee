@@ -30,8 +30,11 @@ export function resolveAppBaseUrl(request?: { headers: Headers }): string {
     return envUrl.replace(/\/$/, '');
   }
   if (request) {
-    const proto = request.headers.get('x-forwarded-proto') || 'https';
     const host = request.headers.get('x-forwarded-host') || request.headers.get('host');
+    const isLocalHost = Boolean(
+      host && (host.startsWith('localhost') || host.startsWith('127.0.0.1'))
+    );
+    const proto = request.headers.get('x-forwarded-proto') || (isLocalHost ? 'http' : 'https');
     if (host) {
       return `${proto}://${host}`.replace(/\/$/, '');
     }
@@ -220,6 +223,71 @@ export async function sendPasswordResetEmail(input: {
     text,
     html,
     eventMeta: { type: 'password_reset' },
+  });
+}
+
+export async function sendPasswordChangeConfirmEmail(input: {
+  to: string;
+  displayName: string;
+  token: string;
+  appUrl?: string;
+}): Promise<EmailDeliveryResult> {
+  const baseUrl = (input.appUrl || resolveAppBaseUrl()).replace(/\/$/, '');
+  const confirmUrl = `${baseUrl}/settings?section=security&passwordToken=${encodeURIComponent(input.token)}`;
+  const safeName = escapeHtml(input.displayName || 'there');
+  const safeConfirmUrl = escapeHtml(confirmUrl);
+  const safeToken = escapeHtml(input.token);
+
+  const subject = 'Confirm your blozee password change';
+  const text = [
+    `Hi ${input.displayName || 'there'},`,
+    '',
+    'We received a request to change the password on your blozee account.',
+    'Confirm and set your new password using the link below (valid for 30 minutes):',
+    confirmUrl,
+    '',
+    'Or paste this confirmation token in Security settings:',
+    input.token,
+    '',
+    'If you did not request this change, you can safely ignore this email.',
+  ].join('\n');
+
+  const html = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background:#f0f2f5; padding:24px; color:#1c1917;">
+      <div style="max-width:540px; margin:0 auto; background:#ffffff; border:1px solid #e7e5e4; border-radius:12px; padding:28px;">
+        <p style="margin:0 0 8px; font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:0.06em; color:#9a3412;">
+          blozee · Account Security
+        </p>
+        <h1 style="margin:0 0 12px; font-size:22px; font-weight:700; color:#0c0a09;">
+          Confirm password change
+        </h1>
+        <p style="margin:0 0 20px; font-size:14px; line-height:1.6; color:#44403c;">
+          Hi ${safeName}, click below to confirm this request and update your password. This token expires in 30 minutes.
+        </p>
+        <p style="margin:0 0 22px;">
+          <a href="${safeConfirmUrl}" style="display:inline-block; background:#9a3412; color:#ffffff; text-decoration:none; font-size:14px; font-weight:600; padding:12px 22px; border-radius:8px;">
+            Confirm Password Change
+          </a>
+        </p>
+        <div style="background:#fafaf9; border:1px solid #e7e5e4; border-radius:8px; padding:14px; font-size:12px; color:#57534e;">
+          <p style="margin:0 0 6px; font-weight:600;">Confirmation Token:</p>
+          <p style="margin:0; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; word-break:break-all; color:#0c0a09;">
+            ${safeToken}
+          </p>
+        </div>
+        <p style="margin:18px 0 0; font-size:12px; color:#78716c;">
+          If you did not initiate this request, your password remains unchanged.
+        </p>
+      </div>
+    </div>
+  `.trim();
+
+  return dispatchEmailMessage({
+    to: input.to,
+    subject,
+    text,
+    html,
+    eventMeta: { type: 'password_change_confirm' },
   });
 }
 

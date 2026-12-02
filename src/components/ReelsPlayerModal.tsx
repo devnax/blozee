@@ -126,6 +126,19 @@ export default function ReelsPlayerModal({
     void loadReels(filter, 0, false);
   }, [filter, loadReels, open]);
 
+  // Lock page scrollbar while Reels player is open
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+    };
+  }, [open]);
+
   // Play only the currently active reel video
   useEffect(() => {
     if (!open) return;
@@ -353,7 +366,7 @@ export default function ReelsPlayerModal({
             <div
               ref={scrollerRef}
               onScroll={handleScroll}
-              className="flex-1 h-full overflow-y-auto snap-y snap-mandatory scroll-smooth"
+              className="flex-1 h-full overflow-y-auto snap-y snap-mandatory scroll-smooth [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
             >
               {loading && videos.length === 0 ? (
                 <div className="h-full flex items-center justify-center">

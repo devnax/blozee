@@ -37,7 +37,6 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
-  DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
 import {
@@ -1068,16 +1067,17 @@ export default function Navbar() {
           if (!nextOpen) setCreateModalTemplate(null);
         }}
       >
-        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-5">
-          <DialogHeader>
-            <DialogTitle className="text-base font-semibold">
-              {createModalTemplate === 'jobs'
-                ? 'Post a Job Opportunity'
-                : createModalTemplate === 'product'
-                  ? 'Create Product Listing'
-                  : 'Create New Post'}
-            </DialogTitle>
-          </DialogHeader>
+        <DialogContent
+          showCloseButton={false}
+          className="sm:max-w-2xl max-h-[90vh] overflow-y-auto p-0 border-0 bg-transparent dark:bg-transparent shadow-none gap-0 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+        >
+          <DialogTitle className="sr-only">
+            {createModalTemplate === 'jobs'
+              ? 'Post a Job Opportunity'
+              : createModalTemplate === 'product'
+                ? 'Create Product Listing'
+                : 'Create New Post'}
+          </DialogTitle>
           {createModalTemplate && (
             <InlinePostComposer
               key={createModalTemplate}
