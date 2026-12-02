@@ -1,4 +1,5 @@
 import LeftNavSidebar from '@/components/LeftNavSidebar';
+import TrendingWritersSidebar from '@/components/TrendingWritersSidebar';
 
 export default function HomeLoading() {
   return (
@@ -78,26 +79,8 @@ export default function HomeLoading() {
           ))}
         </main>
 
-        {/* RIGHT SIDEBAR SKELETON: Matches Writers List */}
-        <aside className="hidden lg:block lg:w-64 xl:w-72 shrink-0 space-y-4 bg-transparent p-2 sm:p-3 animate-pulse">
-          <div className="divide-y divide-stone-200/80 dark:divide-stone-800/80">
-            {[1, 2, 3, 4, 5].map((i) => (
-              <div
-                key={i}
-                className="py-3 first:pt-0 last:pb-0 flex items-start justify-between gap-2.5"
-              >
-                <div className="flex items-start gap-2.5 flex-1 min-w-0">
-                  <div className="w-9 h-9 rounded-full bg-stone-200 dark:bg-stone-800 shrink-0 mt-0.5" />
-                  <div className="space-y-1.5 flex-1">
-                    <div className="h-3.5 w-28 rounded bg-stone-200/80 dark:bg-stone-800/80" />
-                    <div className="h-3 w-20 rounded bg-stone-200/60 dark:bg-stone-800/60" />
-                  </div>
-                </div>
-                <div className="w-8 h-8 rounded-full bg-stone-200/80 dark:bg-stone-800/80 shrink-0" />
-              </div>
-            ))}
-          </div>
-        </aside>
+        {/* RIGHT SIDEBAR: Stable real sidebar (no loading skeleton) */}
+        <TrendingWritersSidebar />
       </div>
     </div>
   );

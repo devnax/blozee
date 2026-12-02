@@ -25,6 +25,7 @@ import FeedPostCard from '@/components/FeedPostCard';
 import InlinePostComposer from '@/components/InlinePostComposer';
 import LeftNavSidebar from '@/components/LeftNavSidebar';
 import RepostModal from '@/components/RepostModal';
+import { setCachedTrendingWriters } from '@/components/TrendingWritersSidebar';
 import { getUserProfilePath } from '@/lib/sanitize';
 import type { BlogPost, PollVoteSummary, TrendingWriter } from '@/lib/types';
 
@@ -118,6 +119,10 @@ export default function HomeFeedClient({
   const [totalCount, setTotalCount] = useState(initialTotal);
   const [hasMore, setHasMore] = useState(initialHasMore);
   const [writers, setWriters] = useState<TrendingWriter[]>(initialTrendingWriters);
+
+  useEffect(() => {
+    setCachedTrendingWriters(writers);
+  }, [writers]);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');

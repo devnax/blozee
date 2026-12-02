@@ -8,6 +8,14 @@ import { useApp } from '@/components/AppProviders';
 import { getUserProfilePath } from '@/lib/sanitize';
 import type { TrendingWriter } from '@/lib/types';
 
+let cachedTrendingWriters: TrendingWriter[] | null = null;
+
+export function setCachedTrendingWriters(writers: TrendingWriter[]) {
+  if (Array.isArray(writers) && writers.length > 0) {
+    cachedTrendingWriters = writers.slice(0, 6);
+  }
+}
+
 function WriterAvatar({ name, photo }: { name: string; photo?: string }) {
   const initials =
     name
@@ -46,20 +54,35 @@ export default function TrendingWritersSidebar({
 }) {
   const router = useRouter();
   const { user, apiFetch, resolveMediaUrl } = useApp();
-  const [writers, setWriters] = useState<TrendingWriter[]>(initialWriters ?? []);
+  const [writers, setWriters] = useState<TrendingWriter[]>(
+    () => initialWriters ?? cachedTrendingWriters ?? []
+  );
+  const [hasLoaded, setHasLoaded] = useState(
+    Boolean(initialWriters || cachedTrendingWriters)
+  );
   const [busyFollowId, setBusyFollowId] = useState<number | null>(null);
 
   useEffect(() => {
-    if (initialWriters) return;
+    if (initialWriters) {
+      setCachedTrendingWriters(initialWriters);
+      setWriters(initialWriters);
+      setHasLoaded(true);
+      return;
+    }
     let cancelled = false;
     void apiFetch('/api/users/trending?limit=6')
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { writers?: TrendingWriter[] } | null) => {
         if (!cancelled && Array.isArray(data?.writers)) {
-          setWriters(data.writers.slice(0, 6));
+          const next = data.writers.slice(0, 6);
+          setCachedTrendingWriters(next);
+          setWriters(next);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setHasLoaded(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -83,8 +106,8 @@ export default function TrendingWritersSidebar({
         followersCount?: number;
       };
       const isNowFollowing = Boolean(data.following ?? data.followed);
-      setWriters((prev) =>
-        prev.map((w) =>
+      setWriters((prev) => {
+        const next = prev.map((w) =>
           w.id === authorId
             ? {
                 ...w,
@@ -92,8 +115,10 @@ export default function TrendingWritersSidebar({
                 followersCount: data.followersCount ?? w.followersCount,
               }
             : w
-        )
-      );
+        );
+        setCachedTrendingWriters(next);
+        return next;
+      });
     } finally {
       setBusyFollowId(null);
     }
@@ -105,9 +130,11 @@ export default function TrendingWritersSidebar({
     >
       <section className="bg-transparent">
         {writers.length === 0 ? (
-          <p className="text-xs text-stone-500 dark:text-stone-400">
-            Active writers will appear here soon.
-          </p>
+          hasLoaded ? (
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              Active writers will appear here soon.
+            </p>
+          ) : null
         ) : (
           <div className="divide-y divide-stone-200/80 dark:divide-stone-800/80">
             {writers.map((writer) => {

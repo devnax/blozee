@@ -200,7 +200,7 @@ export default function SettingsPage() {
             <div className="h-44 rounded-none sm:rounded-xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 animate-pulse" />
             <div className="h-64 rounded-none sm:rounded-xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 animate-pulse" />
           </div>
-          <div className="hidden lg:block lg:w-64 xl:w-72 h-64 rounded-xl bg-stone-200/50 dark:bg-stone-800/40 animate-pulse" />
+          <div className="hidden lg:block lg:w-64 xl:w-72 shrink-0" />
         </div>
       </div>
     );
