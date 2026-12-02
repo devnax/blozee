@@ -85,29 +85,45 @@ export const posts = pgTable('posts', {
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
   slug: text('slug').notNull().default(''),
-  title: text('title').notNull(),
-  subtitle: text('subtitle').notNull().default(''),
-  contentType: text('content_type').notNull().default('text'), // 'text' | 'markdown'
   content: text('content').notNull().default(''),
-  excerpt: text('excerpt').notNull().default(''),
-  coverImage: text('cover_image').notNull().default(''),
-  category: text('category').notNull().default(''),
   status: text('status').notNull().default('published'), // 'draft' | 'published'
   visibility: text('visibility').$type<PostVisibility>().notNull().default('public'),
-  allowedUserIds: jsonb('allowed_user_ids').$type<number[]>().notNull().default([]),
   scheduledAt: timestamp('scheduled_at'),
   type: text('type').$type<PostType>().notNull().default('feed'),
   templateType: text('template_type').$type<PostTemplateType>().notNull().default('text'),
-  repostOfId: integer('repost_of_id'),
-  readingTimeMinutes: integer('reading_time_minutes').notNull().default(1),
-  viewsCount: integer('views_count').notNull().default(0),
-  likesCount: integer('likes_count').notNull().default(0),
-  commentsCount: integer('comments_count').notNull().default(0),
-  repostsCount: integer('reposts_count').notNull().default(0),
   publishedAt: timestamp('published_at').defaultNow().notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
+
+export const postCounts = pgTable('post_counts', {
+  postId: integer('post_id')
+    .primaryKey()
+    .references(() => posts.id, { onDelete: 'cascade' }),
+  viewsCount: integer('views_count').notNull().default(0),
+  likesCount: integer('likes_count').notNull().default(0),
+  commentsCount: integer('comments_count').notNull().default(0),
+  repostsCount: integer('reposts_count').notNull().default(0),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const postAllowedUsers = pgTable(
+  'post_allowed_users',
+  {
+    id: serial('id').primaryKey(),
+    postId: integer('post_id')
+      .references(() => posts.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('post_allowed_users_post_user_idx').on(table.postId, table.userId),
+    index('post_allowed_users_user_idx').on(table.userId),
+  ]
+);
 
 export const postLikes = pgTable(
   'post_likes',
@@ -149,9 +165,33 @@ export const postReposts = pgTable(
     userId: integer('user_id')
       .references(() => users.id, { onDelete: 'cascade' })
       .notNull(),
+    repostPostId: integer('repost_post_id').references(() => posts.id, {
+      onDelete: 'cascade',
+    }),
+    comment: text('comment').notNull().default(''),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
-  (table) => [uniqueIndex('post_reposts_post_user_idx').on(table.postId, table.userId)]
+  (table) => [
+    uniqueIndex('post_reposts_post_user_idx').on(table.postId, table.userId),
+    index('post_reposts_repost_post_idx').on(table.repostPostId),
+  ]
+);
+
+export const courseEnrollments = pgTable(
+  'course_enrollments',
+  {
+    id: serial('id').primaryKey(),
+    postId: integer('post_id')
+      .references(() => posts.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: integer('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('course_enrollments_post_user_idx').on(table.postId, table.userId),
+  ]
 );
 
 export const postPollVotes = pgTable(
@@ -196,7 +236,9 @@ export const postComments = pgTable('post_comments', {
     .references(() => users.id, { onDelete: 'cascade' })
     .notNull(),
   parentId: integer('parent_id'),
-  body: text('body').notNull(),
+  body: text('body').notNull().default(''),
+  mediaUrl: text('media_url').notNull().default(''),
+  mediaType: text('media_type').notNull().default(''), // '' | 'image' | 'gif'
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
@@ -518,12 +560,18 @@ export const postsRelations = relations(posts, ({ one, many }) => ({
     fields: [posts.authorId],
     references: [users.id],
   }),
+  counts: one(postCounts, {
+    fields: [posts.id],
+    references: [postCounts.postId],
+  }),
+  allowedUsers: many(postAllowedUsers),
   likes: many(postLikes),
   savedBy: many(savedPosts),
   repostedBy: many(postReposts),
   comments: many(postComments),
   dailyStats: many(dailyPostStats),
   courseLessons: many(courseLessons),
+  courseEnrollments: many(courseEnrollments),
 }));
 
 export const courseLessonsRelations = relations(courseLessons, ({ one, many }) => ({

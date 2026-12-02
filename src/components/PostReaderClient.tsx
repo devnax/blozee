@@ -31,6 +31,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
+import CommentSection from '@/components/CommentSection';
 import ConfirmDeleteModal from '@/components/ConfirmDeleteModal';
 import EditPostDialog from '@/components/EditPostDialog';
 import JobApplicationDialog from '@/components/JobApplicationDialog';
@@ -67,7 +68,12 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { GENERATED_ASSETS, type PostTemplateType } from '@/lib/constants';
-import { getPostPath, getUserProfilePath, normalizePostType } from '@/lib/sanitize';
+import {
+  getPostPath,
+  getUserProfilePath,
+  normalizePostType,
+  stripHtmlToText,
+} from '@/lib/sanitize';
 import type {
   AuthorPublicProfile,
   BlogPost,
@@ -678,7 +684,6 @@ export default function PostReaderClient({
                         {getCompactPostLabel(item)}
                       </p>
                       <p className="text-xs text-stone-500 dark:text-stone-400 mt-1 tabular-nums">
-                        {item.readingTimeMinutes} min ·{' '}
                         {item.likesCount.toLocaleString()} likes
                       </p>
                     </Link>
@@ -761,8 +766,6 @@ export default function PostReaderClient({
                           year: 'numeric',
                         })}
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">{post.readingTimeMinutes} min read</span>
                       <span aria-hidden="true">·</span>
                       <span className="tabular-nums">
                         {post.viewsCount.toLocaleString()} views
@@ -892,21 +895,35 @@ export default function PostReaderClient({
                                 </h2>
                               </Link>
                             )}
-                            {(post.repostedPost.subtitle || post.repostedPost.excerpt) && (
-                              <p className="text-sm text-stone-600 dark:text-stone-300">
-                                {post.repostedPost.subtitle || post.repostedPost.excerpt}
+                            {(post.repostedPost.subtitle ||
+                              post.repostedPost.excerpt ||
+                              post.repostedPost.contentHtml) && (
+                              <p className="text-sm text-stone-600 dark:text-stone-300 whitespace-pre-line">
+                                {post.repostedPost.subtitle ||
+                                  post.repostedPost.excerpt ||
+                                  stripHtmlToText(post.repostedPost.contentHtml || '')}
                               </p>
                             )}
                           </div>
                           {hasRenderableTemplateContent(
                             post.repostedPost.templateType,
-                            post.repostedPost.templateData
+                            post.repostedPost.templateData,
+                            post.repostedPost.courseLessons,
+                            normalizePostType(
+                              post.repostedPost.type,
+                              post.repostedPost.templateType
+                            )
                           ) ? (
                             <div className="px-5 pb-5">
                               <PostTemplateRenderer
                                 postId={post.repostedPost.id}
+                                postType={normalizePostType(
+                                  post.repostedPost.type,
+                                  post.repostedPost.templateType
+                                )}
                                 templateType={post.repostedPost.templateType}
                                 templateData={post.repostedPost.templateData}
+                                courseLessons={post.repostedPost.courseLessons}
                                 pollResults={post.repostedPost.pollResults ?? null}
                                 compact
                                 onPollVoted={(s) =>
@@ -960,6 +977,7 @@ export default function PostReaderClient({
                           <div className="my-4">
                             <PostTemplateRenderer
                               postId={post.id}
+                              postType={postType}
                               templateType={effectiveTemplateType}
                               templateData={post.templateData}
                               courseLessons={post.courseLessons}
@@ -967,6 +985,8 @@ export default function PostReaderClient({
                               compact
                               isAuthor={isAuthor}
                               jobAppliedByMe={post.jobAppliedByMe}
+                              enrolledByMe={post.enrolledByMe}
+                              enrollmentsCount={post.enrollmentsCount}
                               onPollVoted={(s) => handlePollVoted(post.id, s)}
                             />
                           </div>
@@ -1126,267 +1146,16 @@ export default function PostReaderClient({
               className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] p-4 shadow-2xs"
             >
               <h2 className="text-lg font-semibold text-stone-950 dark:text-stone-50 mb-3">
-                Discussion ({comments.length})
+                Discussion ({post.commentsCount})
               </h2>
 
-              {user ? (
-                user.emailVerified ? (
-                  <form onSubmit={handleAddComment} className="mb-5">
-                    <textarea
-                      value={commentBody}
-                      onChange={(e) => setCommentBody(e.target.value)}
-                      rows={3}
-                      maxLength={2000}
-                      placeholder="Write a thoughtful comment..."
-                      className="w-full px-4 py-3 text-sm rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-[#101216] text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:bg-white dark:focus:bg-[#1e222d] focus:border-[#9a3412] dark:focus:border-[#ea8c55]"
-                      required
-                    />
-                    <div className="mt-2.5 flex justify-end">
-                      <button
-                        type="submit"
-                        disabled={submittingComment || !commentBody.trim()}
-                        className="px-4 py-2 text-sm font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 disabled:opacity-50 transition-colors"
-                      >
-                        {submittingComment ? 'Posting...' : 'Post Comment'}
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <div className="mb-6 p-4 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-sm text-amber-900 dark:text-amber-200">
-                    Verify your email address in{' '}
-                    <Link href="/settings" className="underline font-semibold">
-                      Settings
-                    </Link>{' '}
-                    to post comments.
-                  </div>
-                )
-              ) : (
-                <div className="mb-6 p-4 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#101216] flex flex-wrap items-center justify-between gap-4">
-                  <p className="text-sm text-stone-600 dark:text-stone-400">
-                    Sign in to like, save, or join the conversation.
-                  </p>
-                  <Link
-                    href="/auth?mode=login"
-                    className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 transition-colors"
-                  >
-                    Sign In
-                  </Link>
-                </div>
-              )}
-
-              {comments.length === 0 ? (
-                <p className="text-sm text-stone-500 dark:text-stone-400 py-6 border-t border-stone-200/80 dark:border-stone-800">
-                  No comments yet. Be the first to respond.
-                </p>
-              ) : (
-                <div className="divide-y divide-stone-200/80 dark:divide-stone-800 border-t border-stone-200/80 dark:border-stone-800">
-                  {topLevelComments.map((comment) => {
-                    const renderCommentBranch = (
-                      item: PostComment,
-                      depth = 0
-                    ): React.ReactNode => {
-                      const canDelete =
-                        user?.id === item.authorId || user?.id === post.authorId;
-                      const followerCount = item.authorFollowersCount ?? 0;
-                      const replies = repliesByParentId.get(item.id) ?? [];
-                      const isReplyingHere = replyingToId === item.id;
-
-                      return (
-                        <div
-                          key={item.id}
-                          className={
-                            depth === 0
-                              ? 'py-5 first:pt-5 last:pb-1'
-                              : 'pt-4 mt-3 border-t border-stone-100 dark:border-stone-800/70'
-                          }
-                        >
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="flex items-center gap-3 min-w-0">
-                              <Link
-                                href={getUserProfilePath({
-                                  id: item.authorId,
-                                  username: item.authorUsername,
-                                })}
-                                aria-label={`View ${item.authorName}'s profile`}
-                                className="shrink-0"
-                              >
-                                <AvatarCircle
-                                  name={item.authorName}
-                                  photo={item.authorPhoto}
-                                  size="sm"
-                                />
-                              </Link>
-                              <div className="min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <Link
-                                    href={getUserProfilePath({
-                                      id: item.authorId,
-                                      username: item.authorUsername,
-                                    })}
-                                    className="text-sm font-semibold text-stone-950 dark:text-stone-50 hover:text-[#9a3412] dark:hover:text-[#ea8c55] hover:underline truncate transition-colors"
-                                  >
-                                    {item.authorName}
-                                  </Link>
-                                  {item.authorId === post.authorId && (
-                                    <span className="text-[11px] font-semibold text-[#9a3412] dark:text-[#ea8c55]">
-                                      Author
-                                    </span>
-                                  )}
-                                  <span className="text-xs text-stone-500 dark:text-stone-400 tabular-nums">
-                                    · {followerCount.toLocaleString()}{' '}
-                                    {followerCount === 1 ? 'follower' : 'followers'}
-                                  </span>
-                                </div>
-                                <p className="text-xs text-stone-500 dark:text-stone-500">
-                                  {new Date(item.createdAt).toLocaleDateString('en-US', {
-                                    month: 'short',
-                                    day: 'numeric',
-                                    year: 'numeric',
-                                  })}
-                                </p>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-3 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (!user) {
-                                    router.push('/auth?mode=login');
-                                    return;
-                                  }
-                                  if (!user.emailVerified) {
-                                    setActionError(
-                                      'Verify your email address in Settings to reply.'
-                                    );
-                                    return;
-                                  }
-                                  if (isReplyingHere) {
-                                    setReplyingToId(null);
-                                    setReplyBody('');
-                                  } else {
-                                    setReplyingToId(item.id);
-                                    setReplyBody('');
-                                  }
-                                }}
-                                className={`inline-flex items-center gap-1 text-xs font-medium transition-colors ${
-                                  isReplyingHere
-                                    ? 'text-[#9a3412] dark:text-[#ea8c55]'
-                                    : 'text-stone-500 hover:text-[#9a3412] dark:text-stone-400 dark:hover:text-[#ea8c55]'
-                                }`}
-                              >
-                                <Reply className="w-3.5 h-3.5" />
-                                <span>{isReplyingHere ? 'Cancel' : 'Reply'}</span>
-                              </button>
-
-                              {user?.id !== item.authorId && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    openReportDialog({
-                                      targetType: 'comment',
-                                      postId: post.id,
-                                      commentId: item.id,
-                                      label: `Comment by ${item.authorName}`,
-                                    })
-                                  }
-                                  title="Report comment"
-                                  className="inline-flex items-center gap-1 text-xs text-stone-400 hover:text-amber-700 dark:hover:text-amber-400"
-                                >
-                                  <Flag className="w-3 h-3" />
-                                  <span>Report</span>
-                                </button>
-                              )}
-                              {canDelete && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteComment(item.id)}
-                                  title={
-                                    user?.id === post.authorId && user?.id !== item.authorId
-                                      ? 'Remove comment as post author'
-                                      : 'Remove your comment'
-                                  }
-                                  className="inline-flex items-center gap-1 text-xs font-medium text-stone-500 hover:text-red-600 dark:hover:text-red-400 transition-colors"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                  <span>Remove</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-
-                          <p className="mt-2.5 pl-12 text-sm text-stone-700 dark:text-stone-300 leading-relaxed whitespace-pre-wrap">
-                            {item.body}
-                          </p>
-
-                          {isReplyingHere && (
-                            <form
-                              onSubmit={(e) => void handleAddReply(e, item.id)}
-                              className="mt-3 pl-12"
-                            >
-                              <div className="flex items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400 mb-1.5">
-                                <CornerDownRight className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55]" />
-                                <span>
-                                  Replying to{' '}
-                                  <strong className="text-stone-800 dark:text-stone-200">
-                                    {item.authorName}
-                                  </strong>
-                                </span>
-                              </div>
-                              <textarea
-                                value={replyBody}
-                                onChange={(e) => setReplyBody(e.target.value)}
-                                rows={2}
-                                maxLength={2000}
-                                autoFocus
-                                placeholder={`Write a reply to ${item.authorName}...`}
-                                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-[#101216] text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:bg-white dark:focus:bg-[#1e222d] focus:border-[#9a3412] dark:focus:border-[#ea8c55]"
-                                required
-                              />
-                              <div className="mt-2 flex items-center justify-end gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setReplyingToId(null);
-                                    setReplyBody('');
-                                  }}
-                                  className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
-                                >
-                                  Cancel
-                                </button>
-                                <button
-                                  type="submit"
-                                  disabled={submittingReply || !replyBody.trim()}
-                                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 disabled:opacity-50 transition-colors"
-                                >
-                                  {submittingReply && (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                  )}
-                                  <span>{submittingReply ? 'Posting...' : 'Post Reply'}</span>
-                                </button>
-                              </div>
-                            </form>
-                          )}
-
-                          {replies.length > 0 && (
-                            <div
-                              className={
-                                depth < 3
-                                  ? 'mt-3 ml-5 sm:ml-10 pl-4 border-l border-stone-200 dark:border-stone-800'
-                                  : 'mt-3 pl-2'
-                              }
-                            >
-                              {replies.map((reply) => renderCommentBranch(reply, depth + 1))}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    };
-
-                    return renderCommentBranch(comment, 0);
-                  })}
-                </div>
-              )}
+              <CommentSection
+                postId={post.id}
+                postAuthorId={post.authorId}
+                onCountChange={(count) =>
+                  setPost((prev) => ({ ...prev, commentsCount: count }))
+                }
+              />
             </section>
           </main>
 

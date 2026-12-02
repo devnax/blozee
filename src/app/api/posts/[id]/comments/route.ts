@@ -52,11 +52,31 @@ export async function POST(
   }
 
   try {
-    const body = (await request.json()) as { body?: string; parentId?: number | null };
+    const body = (await request.json()) as {
+      body?: string;
+      parentId?: number | null;
+      mediaUrl?: string;
+      mediaType?: string;
+    };
     const text = (body.body || '').trim();
-    if (!text || text.length > VALIDATION_LIMITS.COMMENT_BODY_MAX) {
+    const rawMediaUrl = typeof body.mediaUrl === 'string' ? body.mediaUrl.trim() : '';
+    const mediaUrl =
+      rawMediaUrl &&
+      (rawMediaUrl.startsWith('/') ||
+        rawMediaUrl.startsWith('https://') ||
+        rawMediaUrl.startsWith('http://'))
+        ? rawMediaUrl.slice(0, 1200)
+        : '';
+    const mediaType =
+      body.mediaType === 'gif'
+        ? 'gif'
+        : mediaUrl
+          ? 'image'
+          : '';
+
+    if ((!text && !mediaUrl) || text.length > VALIDATION_LIMITS.COMMENT_BODY_MAX) {
       return NextResponse.json(
-        { error: 'Comment must be between 1 and 2,000 characters.' },
+        { error: 'Add comment text or attach an image/GIF (max 2,000 characters).' },
         { status: 400 }
       );
     }
@@ -73,7 +93,10 @@ export async function POST(
       parentId = parsedParent;
     }
 
-    const comment = await createPostComment(postId, authUser.id, text, parentId);
+    const comment = await createPostComment(postId, authUser.id, text, parentId, {
+      url: mediaUrl,
+      type: mediaType,
+    });
     return NextResponse.json({ comment }, { status: 201 });
   } catch (error) {
     console.error('POST /api/posts/[id]/comments failed:', error);

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { togglePostRepost } from '@/db/queries.ts';
+import { getPostByIdForViewer, togglePostRepost } from '@/db/queries.ts';
 import { assertCsrfProtection, getAuthUserFromRequest } from '@/lib/auth';
 
 export async function POST(
@@ -46,7 +46,11 @@ export async function POST(
       comment,
       remove,
     });
-    return NextResponse.json(result);
+    const repostPost =
+      result.reposted && result.repostPostId
+        ? await getPostByIdForViewer(result.repostPostId, authUser.id)
+        : null;
+    return NextResponse.json({ ...result, repostPost });
   } catch (error) {
     if (error instanceof Error && error.message === 'SELF_REPOST') {
       return NextResponse.json(

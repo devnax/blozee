@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { VALIDATION_LIMITS } from '@/lib/constants';
+import { stripHtmlToText } from '@/lib/sanitize';
 import type { BlogPost } from '@/lib/types';
 
 interface RepostModalProps {
@@ -23,6 +24,7 @@ interface RepostModalProps {
     reposted: boolean;
     repostsCount: number;
     repostPostId?: number | null;
+    repostPost?: BlogPost | null;
     rootPostId: number;
   }) => void;
 }
@@ -55,7 +57,10 @@ export default function RepostModal({
         authorPhoto: post.repostedPost.authorPhoto,
         title: post.repostedPost.title,
         excerpt: post.repostedPost.subtitle || post.repostedPost.excerpt,
+        contentHtml: post.repostedPost.contentHtml || '',
         coverImage: post.repostedPost.coverImage,
+        templateType: post.repostedPost.templateType,
+        templateData: post.repostedPost.templateData,
         repostedByMe: post.repostedByMe,
       }
     : {
@@ -64,9 +69,27 @@ export default function RepostModal({
         authorPhoto: post.authorPhoto,
         title: post.title,
         excerpt: post.subtitle || post.excerpt,
+        contentHtml: post.contentHtml || '',
         coverImage: post.coverImage,
+        templateType: post.templateType,
+        templateData: post.templateData,
         repostedByMe: post.repostedByMe,
       };
+
+  const derivedPlainText = stripHtmlToText(target.contentHtml || '');
+  const previewTitle =
+    target.title?.trim() ||
+    target.templateData?.job?.jobTitle ||
+    target.templateData?.products?.[0]?.title ||
+    target.templateData?.pollQuestion ||
+    target.templateData?.quiz?.title ||
+    '';
+  const previewBody =
+    target.excerpt?.trim() ||
+    derivedPlainText ||
+    target.templateData?.quoteText ||
+    target.templateData?.courseOverview?.bodyText ||
+    '';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -82,6 +105,7 @@ export default function RepostModal({
         reposted?: boolean;
         repostsCount?: number;
         repostPostId?: number | null;
+        repostPost?: BlogPost | null;
         error?: string;
       };
       if (!res.ok) {
@@ -92,6 +116,7 @@ export default function RepostModal({
         reposted: Boolean(data.reposted),
         repostsCount: data.repostsCount ?? 0,
         repostPostId: data.repostPostId,
+        repostPost: data.repostPost ?? null,
         rootPostId: target.id,
       });
       onClose();
@@ -165,24 +190,31 @@ export default function RepostModal({
               <div className="w-16 h-16 rounded-lg overflow-hidden border border-stone-200/80 dark:border-stone-800 shrink-0">
                 <SafeImage
                   src={target.coverImage}
-                  alt={target.title}
-                  fallbackLabel={target.title}
+                  alt={previewTitle || 'Post cover'}
+                  fallbackLabel={previewTitle || target.authorName}
                   className="w-full h-full object-cover"
                 />
               </div>
             )}
-            <div className="min-w-0 flex-1">
-              <p className="text-xs text-stone-500 dark:text-stone-400 mb-0.5">
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="text-xs text-stone-500 dark:text-stone-400">
                 <span className="font-semibold text-stone-800 dark:text-stone-200">
                   {target.authorName}
                 </span>
               </p>
-              <p className="text-sm font-semibold text-stone-950 dark:text-stone-50 line-clamp-1">
-                {target.title}
-              </p>
-              {target.excerpt && (
-                <p className="text-xs text-stone-500 dark:text-stone-400 line-clamp-2 mt-0.5">
-                  {target.excerpt}
+              {previewTitle && (
+                <p className="text-sm font-semibold text-stone-950 dark:text-stone-50 line-clamp-2">
+                  {previewTitle}
+                </p>
+              )}
+              {previewBody && (
+                <p className="text-xs sm:text-sm text-stone-700 dark:text-stone-300 line-clamp-3 leading-relaxed">
+                  {previewBody}
+                </p>
+              )}
+              {!previewTitle && !previewBody && (
+                <p className="text-xs text-stone-500 dark:text-stone-400 italic">
+                  {target.templateType ? `${target.templateType} post` : 'Post attachment'}
                 </p>
               )}
             </div>

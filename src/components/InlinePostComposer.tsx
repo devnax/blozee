@@ -124,6 +124,7 @@ interface InlinePostComposerProps {
   mode?: 'feed' | 'embedded' | 'topic';
   hideCourseTemplate?: boolean;
   defaultExpanded?: boolean;
+  initialTemplate?: 'post' | 'product' | 'article' | 'course' | 'jobs';
   expandTrigger?: number;
   editPost?: BlogPost | null;
   onCreated?: (post: BlogPost) => void;
@@ -267,6 +268,7 @@ export default function InlinePostComposer({
   mode = 'feed',
   hideCourseTemplate = false,
   defaultExpanded = false,
+  initialTemplate = 'post',
   expandTrigger = 0,
   editPost = null,
   onCreated,
@@ -284,7 +286,7 @@ export default function InlinePostComposer({
   );
   const [template, setTemplate] = useState<
     'post' | 'product' | 'article' | 'course' | 'jobs'
-  >('post');
+  >(initialTemplate);
 
   // Visibility & Schedule
   const [visibility, setVisibility] = useState<PostVisibility>('public');

@@ -2,19 +2,23 @@
 
 import {
   BarChart3,
+  Bell,
   Bookmark,
-  Clock,
+  Briefcase,
   Compass,
   Eye,
   FileEdit,
-  Flame,
+  FileText,
+  GraduationCap,
   History,
   Loader2,
   LogOut,
   Moon,
+  Plus,
   Search,
   Settings,
   ShieldCheck,
+  ShoppingBag,
   Sun,
   Trash2,
   User,
@@ -23,13 +27,19 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import Link from 'next/link';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { GENERATED_ASSETS } from '@/lib/constants';
 import { formatRelativeTime, getPostPath } from '@/lib/sanitize';
 import type { BlogPost, UserActivityItem } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -40,15 +50,16 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Switch } from '@/components/ui/switch';
 import { useApp } from './AppProviders';
+import InlinePostComposer from './InlinePostComposer';
 import NotificationBellMenu from './NotificationBellMenu';
 
 const GUEST_HISTORY_KEY = 'blozee_guest_activity_history_v1';
 
 const NAV_ITEMS = [
   { id: 'discover', label: 'Discover', href: '/', icon: Compass },
-  { id: 'following', label: 'Following', href: '/following', icon: Users },
-  { id: 'newest', label: 'Newest', href: '/newest', icon: Clock },
-  { id: 'trend', label: 'Trend', href: '/trend', icon: Flame },
+  { id: 'jobs', label: 'Jobs', href: '/jobs', icon: Briefcase },
+  { id: 'course', label: 'Course', href: '/courses', icon: GraduationCap },
+  { id: 'market', label: 'Market', href: '/market', icon: ShoppingBag },
 ] as const;
 
 function readGuestHistory(): UserActivityItem[] {
@@ -72,33 +83,30 @@ function writeGuestHistory(items: UserActivityItem[]): void {
   }
 }
 
-function useActiveNavTab(searchOpen: boolean) {
+function useActiveNavTab(searchOpen: boolean, notifOpen: boolean) {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const tab = searchParams.get('tab');
-  const sort = searchParams.get('sort');
 
+  if (notifOpen) return 'notifications';
   if (searchOpen) return null;
-  if (pathname === '/following') return 'following';
-  if (pathname === '/newest') return 'newest';
-  if (pathname === '/trend') return 'trend';
-
-  const isHome = pathname === '/';
-  if (!isHome) return null;
-  if (tab === 'following' || sort === 'following') return 'following';
-  if (tab === 'newest' || tab === 'latest' || sort === 'latest') return 'newest';
-  if (tab === 'trend' || sort === 'trending') return 'trend';
-  return 'discover';
+  if (pathname === '/jobs' || pathname.startsWith('/jobs/')) return 'jobs';
+  if (pathname === '/courses' || pathname.startsWith('/courses/')) return 'course';
+  if (pathname === '/market' || pathname.startsWith('/market/')) return 'market';
+  if (pathname === '/') return 'discover';
+  return null;
 }
 
 function CenterNavIcons({
   searchOpen,
-  onToggleSearch,
+  notifOpen,
+  unreadCount,
+  onToggleNotifications,
 }: {
   searchOpen: boolean;
-  onToggleSearch: () => void;
+  notifOpen: boolean;
+  unreadCount: number;
+  onToggleNotifications: () => void;
 }) {
-  const activeTab = useActiveNavTab(searchOpen);
+  const activeTab = useActiveNavTab(searchOpen, notifOpen);
 
   return (
     <nav
@@ -118,10 +126,10 @@ function CenterNavIcons({
               className={`w-14 lg:w-16 h-10 inline-flex items-center justify-center rounded-xl transition-colors ${
                 selected
                   ? 'text-[#9a3412] dark:text-[#ea8c55]'
-                  : 'text-stone-500 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70'
+                  : 'text-stone-600 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70'
               }`}
             >
-              <Icon className="w-[19px] h-[19px]" />
+              <Icon className="w-[21px] h-[21px]" strokeWidth={2.5} />
             </Link>
             {selected && (
               <span
@@ -136,20 +144,29 @@ function CenterNavIcons({
       <div className="relative h-full flex items-center">
         <button
           type="button"
-          onClick={onToggleSearch}
-          title="Search"
-          aria-label="Search"
-          aria-expanded={searchOpen}
+          onClick={onToggleNotifications}
+          title="Notifications"
+          aria-label={
+            unreadCount > 0
+              ? `Notifications (${unreadCount} unread)`
+              : 'Notifications'
+          }
+          aria-expanded={notifOpen}
           aria-haspopup="dialog"
-          className={`w-14 lg:w-16 h-10 inline-flex items-center justify-center rounded-xl transition-colors ${
-            searchOpen
+          className={`relative w-14 lg:w-16 h-10 inline-flex items-center justify-center rounded-xl transition-colors ${
+            notifOpen
               ? 'text-[#9a3412] dark:text-[#ea8c55] bg-[#9a3412]/10 dark:bg-[#ea8c55]/15'
-              : 'text-stone-500 dark:text-stone-400 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70'
+              : 'text-stone-600 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70'
           }`}
         >
-          <Search className="w-[19px] h-[19px]" />
+          <Bell className="w-[21px] h-[21px]" strokeWidth={2.5} />
+          {unreadCount > 0 && (
+            <span className="absolute top-1.5 right-3 min-w-[16px] h-[16px] px-1 rounded-full bg-[#9a3412] dark:bg-[#ea8c55] text-white dark:text-stone-950 text-[10px] font-bold leading-none inline-flex items-center justify-center tabular-nums">
+              {unreadCount > 9 ? '9+' : unreadCount}
+            </span>
+          )}
         </button>
-        {searchOpen && (
+        {notifOpen && (
           <span
             aria-hidden="true"
             className="absolute bottom-0 left-2 right-2 h-0.5 rounded-t-full bg-[#9a3412] dark:bg-[#ea8c55]"
@@ -162,12 +179,16 @@ function CenterNavIcons({
 
 function MobileBottomNavIcons({
   searchOpen,
-  onToggleSearch,
+  notifOpen,
+  unreadCount,
+  onToggleNotifications,
 }: {
   searchOpen: boolean;
-  onToggleSearch: () => void;
+  notifOpen: boolean;
+  unreadCount: number;
+  onToggleNotifications: () => void;
 }) {
-  const activeTab = useActiveNavTab(searchOpen);
+  const activeTab = useActiveNavTab(searchOpen, notifOpen);
 
   return (
     <nav
@@ -186,7 +207,7 @@ function MobileBottomNavIcons({
             className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition-colors ${
               selected
                 ? 'text-[#9a3412] dark:text-[#ea8c55]'
-                : 'text-stone-500 dark:text-stone-400'
+                : 'text-stone-600 dark:text-stone-300'
             }`}
           >
             {selected && (
@@ -195,7 +216,7 @@ function MobileBottomNavIcons({
                 className="absolute top-0 left-3 right-3 h-0.5 rounded-full bg-[#9a3412] dark:bg-[#ea8c55]"
               />
             )}
-            <Icon className="w-5 h-5" />
+            <Icon className="w-5 h-5" strokeWidth={2.5} />
             <span className="text-[10px] font-semibold leading-none">{item.label}</span>
           </Link>
         );
@@ -203,23 +224,30 @@ function MobileBottomNavIcons({
 
       <button
         type="button"
-        onClick={onToggleSearch}
-        aria-label="Search"
-        aria-expanded={searchOpen}
+        onClick={onToggleNotifications}
+        aria-label="Notifications"
+        aria-expanded={notifOpen}
         className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition-colors ${
-          searchOpen
+          notifOpen
             ? 'text-[#9a3412] dark:text-[#ea8c55]'
-            : 'text-stone-500 dark:text-stone-400'
+            : 'text-stone-600 dark:text-stone-300'
         }`}
       >
-        {searchOpen && (
+        {notifOpen && (
           <span
             aria-hidden="true"
             className="absolute top-0 left-3 right-3 h-0.5 rounded-full bg-[#9a3412] dark:bg-[#ea8c55]"
           />
         )}
-        <Search className="w-5 h-5" />
-        <span className="text-[10px] font-semibold leading-none">Search</span>
+        <span className="relative">
+          <Bell className="w-5 h-5" strokeWidth={2.5} />
+          {unreadCount > 0 && (
+            <span className="absolute -top-1 -right-1.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#9a3412] dark:bg-[#ea8c55] text-white dark:text-stone-950 text-[9px] font-bold leading-none inline-flex items-center justify-center">
+              {unreadCount > 9 ? '9+' : unreadCount}
+            </span>
+          )}
+        </span>
+        <span className="text-[10px] font-semibold leading-none">Alerts</span>
       </button>
     </nav>
   );
@@ -449,10 +477,10 @@ function SearchPopoverContent({
             className="p-3 border-b border-stone-200/80 dark:border-stone-800"
           >
             <div className="relative flex items-center">
-              <Search className="w-4 h-4 text-stone-400 absolute left-3.5 pointer-events-none" />
+              <Search className="w-4 h-4 text-stone-500 absolute left-3.5 pointer-events-none" strokeWidth={2.5} />
               <input
                 ref={inputRef}
-                type="search"
+                type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search posts, topics, or writers..."
@@ -652,9 +680,11 @@ function SearchPopoverContent({
 
 export default function Navbar() {
   const router = useRouter();
-  const { user, authLoading, theme, toggleTheme, signOut, resolveMediaUrl } = useApp();
+  const { user, authLoading, theme, toggleTheme, signOut, unreadCount, resolveMediaUrl } = useApp();
   const [searchPopoverOpen, setSearchPopoverOpen] = useState(false);
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
+  const [createMenuOpen, setCreateMenuOpen] = useState(false);
+  const [createModalTemplate, setCreateModalTemplate] = useState<'post' | 'product' | 'jobs' | null>(null);
   const [notifMenuOpen, setNotifMenuOpen] = useState(false);
   const menuContainerRef = useRef<HTMLDivElement>(null);
   const searchPopoverContainerRef = useRef<HTMLDivElement>(null);
@@ -703,8 +733,33 @@ export default function Navbar() {
 
   const toggleSearch = () => {
     setAvatarMenuOpen(false);
+    setCreateMenuOpen(false);
     setNotifMenuOpen(false);
     setSearchPopoverOpen((v) => !v);
+  };
+
+  const toggleNotifications = () => {
+    if (!user) {
+      router.push('/auth?mode=login');
+      return;
+    }
+    setAvatarMenuOpen(false);
+    setCreateMenuOpen(false);
+    setSearchPopoverOpen(false);
+    setNotifMenuOpen((v) => !v);
+  };
+
+  const handleOpenCreate = (target: 'post' | 'jobs' | 'course' | 'product') => {
+    setCreateMenuOpen(false);
+    if (!user) {
+      router.push('/auth?mode=login');
+      return;
+    }
+    if (target === 'course') {
+      router.push('/course/publish');
+      return;
+    }
+    setCreateModalTemplate(target);
   };
 
   return (
@@ -725,7 +780,7 @@ export default function Navbar() {
             />
           </Link>
 
-          {/* Center: Desktop Icon Nav (Discover, Following, Newest, Trend, Search) + Search Popover touching nav bottom */}
+          {/* Center: Desktop Icon Nav (Discover, Jobs, Course, Market, Notifications) + Search Popover touching nav bottom */}
           <div
             ref={searchPopoverContainerRef}
             className="flex-1 flex items-center justify-center min-w-0 h-full"
@@ -744,7 +799,9 @@ export default function Navbar() {
             >
               <CenterNavIcons
                 searchOpen={searchPopoverOpen}
-                onToggleSearch={toggleSearch}
+                notifOpen={notifMenuOpen}
+                unreadCount={unreadCount}
+                onToggleNotifications={toggleNotifications}
               />
             </Suspense>
 
@@ -754,30 +811,94 @@ export default function Navbar() {
             />
           </div>
 
-          {/* Right: Notifications + Avatar / Login */}
-          <div className="flex items-center gap-2 shrink-0">
-            {authLoading ? (
-              <div className="flex items-center gap-2 shrink-0">
-                <div className="w-8 h-8 rounded-full bg-stone-200/70 dark:bg-stone-800/70 animate-pulse shrink-0" />
-                <div className="w-8 h-8 rounded-full bg-stone-200/70 dark:bg-stone-800/70 animate-pulse shrink-0" />
-              </div>
-            ) : user ? (
-              <div ref={menuContainerRef} className="flex items-center gap-2 shrink-0">
-                <NotificationBellMenu
-                  open={notifMenuOpen}
-                  onToggle={() => {
-                    setAvatarMenuOpen(false);
-                    setSearchPopoverOpen(false);
-                    setNotifMenuOpen((open) => !open);
-                  }}
-                  onClose={() => setNotifMenuOpen(false)}
-                />
+          {/* Right: Search Icon + Plus Create Dropdown + Profile Avatar */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleSearch}
+              title="Search"
+              aria-label="Search"
+              aria-expanded={searchPopoverOpen}
+              aria-haspopup="dialog"
+              className={`w-9 h-9 rounded-full inline-flex items-center justify-center transition-colors ${
+                searchPopoverOpen
+                  ? 'bg-[#9a3412]/12 text-[#9a3412] dark:bg-[#ea8c55]/15 dark:text-[#ea8c55]'
+                  : 'bg-stone-100/90 dark:bg-stone-800/80 text-stone-700 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700'
+              }`}
+            >
+              <Search className="w-[18px] h-[18px]" strokeWidth={2.5} />
+            </button>
 
+            <DropdownMenu
+              open={createMenuOpen}
+              onOpenChange={(nextOpen) => {
+                if (nextOpen) {
+                  setAvatarMenuOpen(false);
+                  setNotifMenuOpen(false);
+                  setSearchPopoverOpen(false);
+                }
+                setCreateMenuOpen(nextOpen);
+              }}
+            >
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  title="Create"
+                  aria-label="Create new content"
+                  className={`w-9 h-9 rounded-full inline-flex items-center justify-center transition-colors ${
+                    createMenuOpen
+                      ? 'bg-[#9a3412] text-white dark:bg-[#ea8c55] dark:text-stone-950'
+                      : 'bg-stone-100/90 dark:bg-stone-800/80 text-stone-700 dark:text-stone-200 hover:bg-stone-200 dark:hover:bg-stone-700'
+                  }`}
+                >
+                  <Plus className="w-[19px] h-[19px]" strokeWidth={2.7} />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" sideOffset={8} className="w-52 p-1.5">
+                <DropdownMenuLabel className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 px-2.5 py-1.5">
+                  Create New
+                </DropdownMenuLabel>
+                <DropdownMenuItem
+                  onSelect={() => handleOpenCreate('post')}
+                  className="text-sm py-2 cursor-pointer"
+                >
+                  <FileText className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55] shrink-0" strokeWidth={2.3} />
+                  <span>New Post</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => handleOpenCreate('jobs')}
+                  className="text-sm py-2 cursor-pointer"
+                >
+                  <Briefcase className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" strokeWidth={2.3} />
+                  <span>Job Opportunity</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => handleOpenCreate('course')}
+                  className="text-sm py-2 cursor-pointer"
+                >
+                  <GraduationCap className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" strokeWidth={2.3} />
+                  <span>Educational Course</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() => handleOpenCreate('product')}
+                  className="text-sm py-2 cursor-pointer"
+                >
+                  <ShoppingBag className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" strokeWidth={2.3} />
+                  <span>Product Listing</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {authLoading ? (
+              <div className="w-9 h-9 rounded-full bg-stone-200/70 dark:bg-stone-800/70 animate-pulse shrink-0" />
+            ) : user ? (
+              <div ref={menuContainerRef} className="flex items-center shrink-0">
                 <DropdownMenu
                   open={avatarMenuOpen}
                   onOpenChange={(nextOpen) => {
                     if (nextOpen) {
                       setNotifMenuOpen(false);
+                      setCreateMenuOpen(false);
                       setSearchPopoverOpen(false);
                     }
                     setAvatarMenuOpen(nextOpen);
@@ -787,7 +908,7 @@ export default function Navbar() {
                     <button
                       type="button"
                       aria-label={`Account menu for ${user.displayName}`}
-                      className={`w-8 h-8 rounded-full overflow-hidden inline-flex items-center justify-center border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9a3412] ${
+                      className={`w-9 h-9 rounded-full overflow-hidden inline-flex items-center justify-center border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9a3412] ${
                         avatarMenuOpen
                           ? 'border-[#9a3412] dark:border-[#ea8c55] ring-2 ring-[#9a3412]/25 dark:ring-[#ea8c55]/25'
                           : 'border-stone-300 dark:border-stone-700 hover:border-[#9a3412] dark:hover:border-[#ea8c55]'
@@ -841,28 +962,28 @@ export default function Navbar() {
                       </DropdownMenuItem>
 
                       <DropdownMenuItem asChild className="text-sm py-2">
-                        <Link href="/connections?tab=followers">
+                        <Link href="/followers">
                           <Users className="w-4 h-4 text-stone-500 dark:text-stone-400 shrink-0" />
                           <span>Followers &amp; Following</span>
                         </Link>
                       </DropdownMenuItem>
 
                       <DropdownMenuItem asChild className="text-sm py-2">
-                        <Link href="/analytics">
+                        <Link href="/u/analytics">
                           <BarChart3 className="w-4 h-4 text-stone-500 dark:text-stone-400 shrink-0" />
                           <span>Analytics</span>
                         </Link>
                       </DropdownMenuItem>
 
                       <DropdownMenuItem asChild className="text-sm py-2">
-                        <Link href="/profile?tab=drafts">
+                        <Link href="/drafts">
                           <FileEdit className="w-4 h-4 text-stone-500 dark:text-stone-400 shrink-0" />
                           <span>Drafts</span>
                         </Link>
                       </DropdownMenuItem>
 
                       <DropdownMenuItem asChild className="text-sm py-2">
-                        <Link href="/profile?tab=saved">
+                        <Link href="/u/saved">
                           <Bookmark className="w-4 h-4 text-stone-500 dark:text-stone-400 shrink-0" />
                           <span>Saved Posts</span>
                         </Link>
@@ -920,12 +1041,53 @@ export default function Navbar() {
         </div>
       </header>
 
+      {/* Right Notification Slide-Over Drawer */}
+      <NotificationBellMenu
+        open={notifMenuOpen}
+        onClose={() => setNotifMenuOpen(false)}
+      />
+
+      {/* Quick Create Dialog triggered from '+' dropdown */}
+      <Dialog
+        open={Boolean(createModalTemplate)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setCreateModalTemplate(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-5">
+          <DialogHeader>
+            <DialogTitle className="text-base font-semibold">
+              {createModalTemplate === 'jobs'
+                ? 'Post a Job Opportunity'
+                : createModalTemplate === 'product'
+                  ? 'Create Product Listing'
+                  : 'Create New Post'}
+            </DialogTitle>
+          </DialogHeader>
+          {createModalTemplate && (
+            <InlinePostComposer
+              key={createModalTemplate}
+              initialTemplate={createModalTemplate}
+              defaultExpanded
+              hideCourseTemplate
+              onCreated={(created) => {
+                setCreateModalTemplate(null);
+                router.push(getPostPath(created));
+              }}
+              onCancelEdit={() => setCreateModalTemplate(null)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
       {/* Fixed Mobile Bottom Navigation Bar */}
       <div ref={mobileBarRef}>
         <Suspense fallback={null}>
           <MobileBottomNavIcons
             searchOpen={searchPopoverOpen}
-            onToggleSearch={toggleSearch}
+            notifOpen={notifMenuOpen}
+            unreadCount={unreadCount}
+            onToggleNotifications={toggleNotifications}
           />
         </Suspense>
       </div>

@@ -10,9 +10,12 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
+import ReelsPlayerModal from '@/components/ReelsPlayerModal';
 
 interface EditorialVideoPlayerProps {
   src: string;
+  postId?: number;
+  enableReels?: boolean;
   className?: string;
   videoClassName?: string;
   defaultMuted?: boolean;
@@ -33,6 +36,8 @@ function formatVideoTime(seconds: number): string {
 
 export default function EditorialVideoPlayer({
   src,
+  postId,
+  enableReels = Boolean(postId),
   className = '',
   videoClassName = 'w-full h-auto max-h-[512px] sm:max-h-[580px] object-contain',
   defaultMuted = false,
@@ -58,6 +63,7 @@ export default function EditorialVideoPlayer({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [hasError, setHasError] = useState(false);
+  const [reelsOpen, setReelsOpen] = useState(false);
 
   useEffect(() => {
     setPlaying(false);
@@ -181,11 +187,17 @@ export default function EditorialVideoPlayer({
   const showControls = !playing || hovered || isFullscreen;
 
   return (
+    <>
     <div
       ref={containerRef}
       onClick={(e) => {
         e.stopPropagation();
-        togglePlay();
+        if (enableReels) {
+          videoRef.current?.pause();
+          setReelsOpen(true);
+        } else {
+          togglePlay();
+        }
       }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
@@ -332,5 +344,14 @@ export default function EditorialVideoPlayer({
         </div>
       )}
     </div>
+
+    {reelsOpen && (
+      <ReelsPlayerModal
+        open={reelsOpen}
+        initialPostId={postId}
+        onClose={() => setReelsOpen(false)}
+      />
+    )}
+    </>
   );
 }

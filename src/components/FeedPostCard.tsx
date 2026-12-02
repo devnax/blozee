@@ -20,8 +20,9 @@ import {
   Users,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import AmbientMediaFrame from '@/components/AmbientMediaFrame';
+import CommentSection from '@/components/CommentSection';
 import JobApplicationDialog from '@/components/JobApplicationDialog';
 import PostTemplateRenderer, {
   hasRenderableTemplateContent,
@@ -36,7 +37,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { getPostPath, getUserProfilePath, normalizePostType } from '@/lib/sanitize';
+import {
+  getPostPath,
+  getUserProfilePath,
+  normalizePostType,
+  stripHtmlToText,
+} from '@/lib/sanitize';
 import type { BlogPost, PollVoteSummary } from '@/lib/types';
 
 function formatRelativeOrShortDate(iso: string) {
@@ -181,6 +187,12 @@ export default function FeedPostCard({
   const [applicantsOpen, setApplicantsOpen] = useState(false);
   const [expandedContent, setExpandedContent] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [commentsCount, setCommentsCount] = useState(post.commentsCount);
+
+  useEffect(() => {
+    setCommentsCount(post.commentsCount);
+  }, [post.commentsCount]);
 
   const postUrl = getPostPath(post);
 
@@ -195,7 +207,7 @@ export default function FeedPostCard({
       // Ignore clipboard restriction
     }
   };
-  const embedded = post.repostOfId && post.repostedPost ? post.repostedPost : null;
+  const embedded = post.repostedPost ?? null;
   const embeddedUrl = embedded
     ? getPostPath({ id: embedded.id, slug: embedded.slug })
     : postUrl;
@@ -266,14 +278,6 @@ export default function FeedPostCard({
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400 mt-0.5">
               <span>{formatRelativeOrShortDate(post.publishedAt)}</span>
-              {!embedded && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">
-                    {post.readingTimeMinutes} min read
-                  </span>
-                </>
-              )}
               {post.visibility === 'only_me' && (
                 <span
                   title="Only visible to you"
@@ -312,6 +316,30 @@ export default function FeedPostCard({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {!isOwnPost && (
+            <Button
+              type="button"
+              size="xs"
+              variant={post.authorFollowedByMe ? 'outline' : 'secondary'}
+              disabled={busyFollow}
+              onClick={() => onToggleFollow(post.authorId)}
+              className={`h-7 px-2.5 rounded-full text-xs font-semibold gap-1 ${
+                post.authorFollowedByMe
+                  ? 'border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-200'
+                  : 'bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55] hover:bg-[#9a3412]/20 dark:hover:bg-[#ea8c55]/25'
+              }`}
+            >
+              {busyFollow ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : post.authorFollowedByMe ? (
+                <UserCheck className="w-3 h-3" />
+              ) : (
+                <UserPlus className="w-3 h-3" />
+              )}
+              <span>{post.authorFollowedByMe ? 'Following' : 'Follow'}</span>
+            </Button>
+          )}
+
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -366,18 +394,6 @@ export default function FeedPostCard({
                   <DropdownMenuItem onClick={() => onToggleSave(post)}>
                     <Bookmark className="w-3.5 h-3.5 mr-2" />
                     <span>{post.savedByMe ? 'Unsave Post' : 'Save Post'}</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => onToggleFollow(post.authorId)}>
-                    {post.authorFollowedByMe ? (
-                      <UserCheck className="w-3.5 h-3.5 mr-2" />
-                    ) : (
-                      <UserPlus className="w-3.5 h-3.5 mr-2" />
-                    )}
-                    <span>
-                      {post.authorFollowedByMe
-                        ? `Unfollow ${post.authorName.split(' ')[0]}`
-                        : `Follow ${post.authorName.split(' ')[0]}`}
-                    </span>
                   </DropdownMenuItem>
                   {onReport && (
                     <>
@@ -441,23 +457,43 @@ export default function FeedPostCard({
               </div>
 
               {(() => {
+                const embType = normalizePostType(embedded.type, embedded.templateType);
                 const isEmbeddedTitled =
+                  embType === 'article' ||
+                  embType === 'course' ||
+                  embType === 'job' ||
                   embedded.templateType === 'article' ||
                   embedded.templateType === 'course' ||
                   embedded.templateType === 'jobs';
                 const embTitle = embedded.title.trim();
                 const rawSummary = (embedded.subtitle || embedded.excerpt || '').trim();
+                const plainContent = embedded.contentHtml
+                  ? stripHtmlToText(embedded.contentHtml).trim()
+                  : '';
 
                 if (!isEmbeddedTitled) {
                   const embBody =
-                    (embedded.excerpt || embedded.subtitle || embTitle).trim() || embTitle;
-                  return embBody ? (
-                    <Link href={embeddedUrl} className="block group">
-                      <p className="text-sm font-normal text-stone-800 dark:text-stone-200 leading-relaxed line-clamp-3 group-hover:text-stone-950 dark:group-hover:text-white transition-colors">
-                        {embBody}
-                      </p>
-                    </Link>
-                  ) : null;
+                    plainContent ||
+                    (embedded.excerpt || embedded.subtitle || embTitle).trim() ||
+                    embTitle;
+                  return (
+                    <>
+                      {embTitle && (
+                        <Link href={embeddedUrl} className="group block">
+                          <h3 className="font-display text-base font-semibold text-stone-950 dark:text-stone-50 leading-snug group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55] transition-colors">
+                            {embTitle}
+                          </h3>
+                        </Link>
+                      )}
+                      {embBody && (
+                        <Link href={embeddedUrl} className="block group">
+                          <p className="text-sm font-normal text-stone-800 dark:text-stone-200 leading-relaxed whitespace-pre-line line-clamp-5 group-hover:text-stone-950 dark:group-hover:text-white transition-colors">
+                            {embBody}
+                          </p>
+                        </Link>
+                      )}
+                    </>
+                  );
                 }
 
                 const summary =
@@ -465,7 +501,7 @@ export default function FeedPostCard({
                     ? ''
                     : embTitle && rawSummary.startsWith(embTitle)
                       ? rawSummary.slice(embTitle.length).replace(/^[\s.:—-]+/, '')
-                      : rawSummary;
+                      : rawSummary || plainContent;
 
                 return (
                   <>
@@ -477,7 +513,7 @@ export default function FeedPostCard({
                       </Link>
                     )}
                     {summary && (
-                      <p className="text-sm text-stone-600 dark:text-stone-300 leading-relaxed line-clamp-2">
+                      <p className="text-sm text-stone-600 dark:text-stone-300 leading-relaxed line-clamp-3">
                         {summary}
                       </p>
                     )}
@@ -488,13 +524,17 @@ export default function FeedPostCard({
 
             {hasRenderableTemplateContent(
               embedded.templateType,
-              embedded.templateData
+              embedded.templateData,
+              embedded.courseLessons,
+              normalizePostType(embedded.type, embedded.templateType)
             ) ? (
               <div className="px-4 pb-4">
                 <PostTemplateRenderer
                   postId={embedded.id}
+                  postType={normalizePostType(embedded.type, embedded.templateType)}
                   templateType={embedded.templateType}
                   templateData={embedded.templateData}
+                  courseLessons={embedded.courseLessons}
                   pollResults={embedded.pollResults ?? null}
                   compact
                   onPollVoted={(nextSummary) => onPollVoted?.(embedded.id, nextSummary)}
@@ -688,6 +728,8 @@ export default function FeedPostCard({
               pollResults={post.pollResults ?? null}
               isAuthor={isOwnPost}
               jobAppliedByMe={post.jobAppliedByMe}
+              enrolledByMe={post.enrolledByMe}
+              enrollmentsCount={post.enrollmentsCount}
               onPollVoted={(nextSummary) => onPollVoted?.(post.id, nextSummary)}
             />
           )}
@@ -729,15 +771,21 @@ export default function FeedPostCard({
           <span>{post.likesCount.toLocaleString()}</span>
         </button>
 
-        <Link
-          href={getPostPath(post, 'discussion')}
+        <button
+          type="button"
+          onClick={() => setCommentsOpen((open) => !open)}
+          aria-expanded={commentsOpen}
           aria-label="Comments"
           title="Comments"
-          className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium tabular-nums text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+          className={`flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium tabular-nums transition-colors ${
+            commentsOpen
+              ? 'text-[#9a3412] dark:text-[#ea8c55] bg-[#9a3412]/10 dark:bg-[#ea8c55]/15'
+              : 'text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800'
+          }`}
         >
           <MessageSquare className="w-4 h-4" />
-          <span>{post.commentsCount.toLocaleString()}</span>
-        </Link>
+          <span>{commentsCount.toLocaleString()}</span>
+        </button>
 
         {viewerId !== post.authorId &&
           (!embedded || viewerId !== embedded.authorId) && (
@@ -786,6 +834,15 @@ export default function FeedPostCard({
           />
         </div>
       </div>
+
+      {commentsOpen && (
+        <CommentSection
+          postId={post.id}
+          postAuthorId={post.authorId}
+          compact
+          onCountChange={(nextCount) => setCommentsCount(nextCount)}
+        />
+      )}
 
       {postType === 'job' && (
         <JobApplicationDialog

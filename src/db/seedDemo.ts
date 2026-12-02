@@ -8,7 +8,6 @@ import {
 import { getR2ConfigStatus } from '@/lib/r2';
 import {
   buildExcerpt,
-  estimateReadingTime,
   slugifyTitle,
   slugifyUsernameSeed,
 } from '@/lib/sanitize';
@@ -17,7 +16,9 @@ import { invalidatePublicPostCaches } from './queries.ts';
 import {
   dailyPostStats,
   postComments,
+  postCounts,
   postLikes,
+  postMetas,
   postReposts,
   posts,
   savedPosts,
@@ -927,13 +928,24 @@ export async function resetDemoAndSeedCuratedAuthors(): Promise<{
   const nowMs = Date.now();
   const postValuesToInsert: Array<typeof posts.$inferInsert> = [];
   const sampleCommentsBySlug = new Map<string, { authorUserId: number; snippets: string[] }>();
+  const seedMetaQueue: Array<{
+    slug: string;
+    title: string;
+    subtitle: string;
+    excerpt: string;
+    coverImage: string;
+    category: string;
+    viewsCount: number;
+  }> = [];
 
   CURATED_CONTRIBUTORS.forEach((contributor) => {
     const authorId = userIdByEmail.get(contributor.email.toLowerCase());
     if (!authorId) return;
 
     contributor.posts.forEach((item, idx) => {
-      const slug = slugifyTitle(item.title);
+      const baseSlug = slugifyTitle(item.title).slice(0, 26).replace(/-+$/, '');
+      const suffix = `${authorId}x${idx}x${Math.floor(rng() * 1e9).toString(36)}`.padEnd(10, '0');
+      const slug = `${baseSlug}-${suffix}`.slice(0, 40);
       const publishedAt = new Date(
         nowMs - (item.daysAgo * 24 + idx * 3) * 3600 * 1000
       );
@@ -949,21 +961,24 @@ export async function resetDemoAndSeedCuratedAuthors(): Promise<{
       postValuesToInsert.push({
         authorId,
         slug,
-        title: item.title.slice(0, 160),
-        subtitle: item.subtitle.slice(0, 260),
-        contentType: 'text',
+        type: 'article',
         content: item.contentHtml,
-        excerpt: buildExcerpt(item.subtitle, item.contentHtml),
-        coverImage: coverUrl,
-        category: item.category,
         status: 'published',
-        readingTimeMinutes: estimateReadingTime(item.contentHtml),
-        viewsCount: item.viewsCount,
-        likesCount: 0,
-        commentsCount: 0,
+        visibility: 'public',
+        templateType: 'article',
         publishedAt,
         createdAt: publishedAt,
         updatedAt: publishedAt,
+      });
+
+      seedMetaQueue.push({
+        slug,
+        title: item.title.slice(0, 160),
+        subtitle: item.subtitle.slice(0, 260),
+        excerpt: buildExcerpt(item.subtitle, item.contentHtml),
+        coverImage: coverUrl,
+        category: item.category,
+        viewsCount: item.viewsCount,
       });
 
       sampleCommentsBySlug.set(slug, {
@@ -977,6 +992,37 @@ export async function resetDemoAndSeedCuratedAuthors(): Promise<{
     .insert(posts)
     .values(postValuesToInsert)
     .returning({ id: posts.id, slug: posts.slug, authorId: posts.authorId });
+
+  if (insertedPosts.length > 0) {
+    const slugToPostId = new Map(insertedPosts.map((p) => [p.slug, p.id]));
+    const metaInsertValues: Array<typeof postMetas.$inferInsert> = [];
+    const countInsertValues: Array<typeof postCounts.$inferInsert> = [];
+
+    for (const q of seedMetaQueue) {
+      const pid = slugToPostId.get(q.slug);
+      if (!pid) continue;
+      countInsertValues.push({
+        postId: pid,
+        viewsCount: q.viewsCount,
+        likesCount: 0,
+        commentsCount: 0,
+        repostsCount: 0,
+      });
+      if (q.title) metaInsertValues.push({ postId: pid, metaKey: 'title', metaValue: q.title });
+      if (q.subtitle) metaInsertValues.push({ postId: pid, metaKey: 'subtitle', metaValue: q.subtitle });
+      if (q.excerpt) metaInsertValues.push({ postId: pid, metaKey: 'excerpt', metaValue: q.excerpt });
+      if (q.coverImage) metaInsertValues.push({ postId: pid, metaKey: 'coverImage', metaValue: q.coverImage });
+      if (q.category) metaInsertValues.push({ postId: pid, metaKey: 'category', metaValue: q.category });
+      metaInsertValues.push({ postId: pid, metaKey: 'contentType', metaValue: 'text' });
+    }
+
+    if (countInsertValues.length > 0) {
+      await db.insert(postCounts).values(countInsertValues).onConflictDoNothing();
+    }
+    if (metaInsertValues.length > 0) {
+      await db.insert(postMetas).values(metaInsertValues).onConflictDoNothing();
+    }
+  }
 
   // 5. Seed realistic user_follows among the 10 contributors (3 to 7 follows each)
   const followPairs: Array<{ followerId: number; followingId: number }> = [];
@@ -1084,18 +1130,28 @@ export async function resetDemoAndSeedCuratedAuthors(): Promise<{
     await db.insert(postReposts).values(repostValues).onConflictDoNothing();
   }
 
-  // Sync accurate likesCount, commentsCount & repostsCount onto posts
+  // Sync accurate likesCount, commentsCount & repostsCount into post_counts
   if (insertedPosts.length > 0) {
     await db.execute(sql`
-      UPDATE posts p
-      SET
-        likes_count = COALESCE((SELECT COUNT(*)::int FROM post_likes l WHERE l.post_id = p.id), 0),
-        comments_count = COALESCE((SELECT COUNT(*)::int FROM post_comments c WHERE c.post_id = p.id), 0),
-        reposts_count = COALESCE((SELECT COUNT(*)::int FROM post_reposts r WHERE r.post_id = p.id), 0)
+      INSERT INTO post_counts (post_id, views_count, likes_count, comments_count, reposts_count, updated_at)
+      SELECT
+        p.id,
+        COALESCE(pc.views_count, 50),
+        COALESCE((SELECT COUNT(*)::int FROM post_likes l WHERE l.post_id = p.id), 0),
+        COALESCE((SELECT COUNT(*)::int FROM post_comments c WHERE c.post_id = p.id), 0),
+        COALESCE((SELECT COUNT(*)::int FROM post_reposts r WHERE r.post_id = p.id), 0),
+        NOW()
+      FROM posts p
+      LEFT JOIN post_counts pc ON pc.post_id = p.id
       WHERE p.id IN (${sql.join(
         insertedPosts.map((p) => sql`${p.id}`),
         sql`, `
-      )});
+      )})
+      ON CONFLICT (post_id) DO UPDATE
+        SET likes_count = EXCLUDED.likes_count,
+            comments_count = EXCLUDED.comments_count,
+            reposts_count = EXCLUDED.reposts_count,
+            updated_at = NOW();
     `);
   }
 

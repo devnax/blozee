@@ -12,13 +12,23 @@ import { assertCsrfProtection, getAuthUserFromRequest } from '@/lib/auth';
 export async function GET(request: NextRequest) {
   try {
     const authUser = await getAuthUserFromRequest(request);
-    const trending = await listTrendingPosts(6);
-    const userNotifications = authUser ? await listUserNotifications(authUser.id) : [];
-    const unreadCount = userNotifications.filter((n) => !n.read).length;
+    const limitParam = Number(request.nextUrl.searchParams.get('limit') || '20');
+    const offsetParam = Number(request.nextUrl.searchParams.get('offset') || '0');
+    const includeTrending = request.nextUrl.searchParams.get('trending') === '1';
+
+    const trending = includeTrending ? await listTrendingPosts(6) : [];
+    const result = authUser
+      ? await listUserNotifications(authUser.id, {
+          limit: Number.isFinite(limitParam) && limitParam > 0 ? limitParam : 20,
+          offset: Number.isFinite(offsetParam) && offsetParam > 0 ? offsetParam : 0,
+        })
+      : { notifications: [], total: 0, unreadCount: 0, hasMore: false };
 
     return NextResponse.json({
-      notifications: userNotifications,
-      unreadCount,
+      notifications: result.notifications,
+      unreadCount: result.unreadCount,
+      total: result.total,
+      hasMore: result.hasMore,
       trending,
     });
   } catch (error) {

@@ -194,7 +194,6 @@ export async function PATCH(
         templateType,
         templateData,
         courseLessons: Array.isArray(body.courseLessons) ? body.courseLessons : undefined,
-        readingTimeMinutes: estimateReadingTime(contentHtml),
       },
       Boolean(authUser.isAdmin)
     );

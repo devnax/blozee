@@ -738,18 +738,18 @@ export default function PublicUserProfileClient({
                   <span>Saved Posts</span>
                 </Link>
                 <Link
-                  href="/analytics"
+                  href="/u/analytics"
                   className="flex items-center gap-3 px-3.5 py-2 rounded-xl text-sm font-medium text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors"
                 >
                   <BarChart3 className="w-4 h-4 shrink-0" />
                   <span>Analytics</span>
                 </Link>
                 <Link
-                  href="/notifications"
+                  href="/u/activities"
                   className="flex items-center gap-3 px-3.5 py-2 rounded-xl text-sm font-medium text-stone-700 dark:text-stone-300 hover:text-stone-950 dark:hover:text-stone-50 hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors"
                 >
                   <Bell className="w-4 h-4 shrink-0" />
-                  <span>Notifications</span>
+                  <span>Activities</span>
                 </Link>
                 <Link
                   href="/settings"

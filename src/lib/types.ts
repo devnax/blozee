@@ -208,6 +208,19 @@ export interface UserActivityItem {
   createdAt: string;
 }
 
+export interface UserJobApplicationItem {
+  id: number;
+  postId: number;
+  fullName: string;
+  email: string;
+  portfolioUrl: string;
+  resumeUrl: string;
+  coverNote: string;
+  status: string;
+  createdAt: string;
+  post: BlogPost;
+}
+
 export interface PollVoteSummary {
   counts: number[];
   totalVotes: number;
@@ -223,14 +236,15 @@ export interface EmbeddedOriginalPost {
   authorPhoto: string;
   title: string;
   subtitle: string;
+  contentHtml?: string;
   excerpt: string;
   coverImage: string;
   category: BlogCategory;
   tags: string[];
-  readingTimeMinutes: number;
   type?: PostType;
   templateType: PostTemplateType;
   templateData: PostTemplateData;
+  courseLessons?: CourseLessonItem[];
   pollResults?: PollVoteSummary | null;
   publishedAt: string;
 }
@@ -305,7 +319,6 @@ export interface BlogPost {
   pollResults?: PollVoteSummary | null;
   repostOfId?: number | null;
   repostedPost?: EmbeddedOriginalPost | null;
-  readingTimeMinutes: number;
   viewsCount: number;
   likesCount: number;
   commentsCount: number;
@@ -314,6 +327,8 @@ export interface BlogPost {
   savedByMe?: boolean;
   repostedByMe?: boolean;
   jobAppliedByMe?: boolean;
+  enrolledByMe?: boolean;
+  enrollmentsCount?: number;
   repostedAt?: string;
   publishedAt: string;
   createdAt: string;
@@ -330,6 +345,8 @@ export interface PostComment {
   authorPhoto: string;
   authorFollowersCount?: number;
   body: string;
+  mediaUrl?: string;
+  mediaType?: 'image' | 'gif' | '';
   createdAt: string;
   updatedAt: string;
 }
@@ -365,12 +382,14 @@ export interface UserNotification {
   id: number;
   recipientId: number;
   actorId: number;
+  actorUsername?: string;
   actorName: string;
   actorPhoto: string;
   type: 'like' | 'comment' | 'follow' | 'repost';
   postId: number | null;
   postSlug?: string;
   postTitle: string;
+  postType?: PostType;
   excerpt: string;
   read: boolean;
   createdAt: string;
@@ -427,7 +446,6 @@ export interface AdminPostRow {
   authorId: number;
   authorName: string;
   authorEmail: string;
-  readingTimeMinutes: number;
   viewsCount: number;
   likesCount: number;
   commentsCount: number;

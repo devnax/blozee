@@ -269,7 +269,7 @@ export default function FeedCollectionClient({
               </Button>
             </div>
           ) : (
-            <div className="space-y-5">
+            <div className="space-y-3">
               {posts.map((post) => (
                 <FeedPostCard
                   key={post.id}
@@ -332,14 +332,18 @@ export default function FeedCollectionClient({
         open={Boolean(repostTarget)}
         post={repostTarget}
         onClose={() => setRepostTarget(null)}
-        onSuccess={({ reposted, repostsCount, rootPostId }) => {
-          setPosts((prev) =>
-            prev.map((item) =>
+        onSuccess={({ reposted, repostsCount, repostPost, rootPostId }) => {
+          setPosts((prev) => {
+            const updated = prev.map((item) =>
               item.id === rootPostId
                 ? { ...item, repostedByMe: reposted, repostsCount }
                 : item
-            )
-          );
+            );
+            if (reposted && repostPost) {
+              return [repostPost, ...updated.filter((p) => p.id !== repostPost.id)];
+            }
+            return updated;
+          });
         }}
       />
     </div>

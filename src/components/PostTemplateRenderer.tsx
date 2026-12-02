@@ -41,6 +41,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
 import AmbientMediaFrame from '@/components/AmbientMediaFrame';
 import EditorialVideoPlayer from '@/components/EditorialVideoPlayer';
+import ImagePlayerModal, { type ImagePlayerItem } from '@/components/ImagePlayerModal';
 import JobApplicationDialog from '@/components/JobApplicationDialog';
 import SafeImage from '@/components/SafeImage';
 import {
@@ -50,7 +51,6 @@ import {
   AccordionTrigger,
 } from '@/components/ui/accordion';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import type { PostTemplateType, PostType } from '@/lib/constants';
 import { markdownToHtml } from '@/lib/markdown';
@@ -79,6 +79,8 @@ interface PostTemplateRendererProps {
   interactive?: boolean;
   isAuthor?: boolean;
   jobAppliedByMe?: boolean;
+  enrolledByMe?: boolean;
+  enrollmentsCount?: number;
   onPollVoted?: (nextSummary: PollVoteSummary) => void;
 }
 
@@ -635,7 +637,12 @@ function ComparisonBlock({
   onExpandImage,
 }: {
   items: PostComparisonItem[];
-  onExpandImage: (url: string, caption: string) => void;
+  onExpandImage: (
+    url: string,
+    caption: string,
+    list?: ImagePlayerItem[],
+    index?: number
+  ) => void;
 }) {
   const [sliderPos, setSliderPos] = useState(50);
   const [dragging, setDragging] = useState(false);
@@ -741,14 +748,24 @@ function ComparisonBlock({
         items.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'
       }`}
     >
-      {items.map((item, idx) => (
+      {items.map((item, idx) => {
+        const comparisonImages = items.map((c, cIdx) => ({
+          url: c.imageUrl,
+          caption: c.label || `Option ${cIdx + 1}`,
+        }));
+        return (
         <button
           key={`${item.imageUrl}-${idx}`}
           type="button"
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
-            onExpandImage(item.imageUrl, item.label || `Option ${idx + 1}`);
+            onExpandImage(
+              item.imageUrl,
+              item.label || `Option ${idx + 1}`,
+              comparisonImages,
+              idx
+            );
           }}
           className="group relative aspect-[4/3] rounded-xl overflow-hidden border border-stone-200 dark:border-stone-800 bg-transparent text-left"
         >
@@ -764,7 +781,8 @@ function ComparisonBlock({
             </span>
           )}
         </button>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -781,7 +799,12 @@ export function ProductCarouselBlock({
   products: ProductItem[];
   compact: boolean;
   interactive: boolean;
-  onExpandImage?: (url: string, caption?: string) => void;
+  onExpandImage?: (
+    url: string,
+    caption?: string,
+    list?: ImagePlayerItem[],
+    index?: number
+  ) => void;
   onEditProduct?: (idx: number) => void;
   onDeleteProduct?: (idx: number) => void;
   onAddProduct?: () => void;
@@ -864,7 +887,18 @@ export function ProductCarouselBlock({
                       if (onEditProduct) {
                         onEditProduct(i);
                       } else {
-                        onExpandImage?.(item.imageUrl, item.title);
+                        const prodImages = products
+                          .filter((p) => Boolean(p.imageUrl))
+                          .map((p) => ({ url: p.imageUrl, caption: p.title }));
+                        const foundIdx = prodImages.findIndex(
+                          (p) => p.url === item.imageUrl && p.caption === item.title
+                        );
+                        onExpandImage?.(
+                          item.imageUrl,
+                          item.title,
+                          prodImages,
+                          foundIdx >= 0 ? foundIdx : 0
+                        );
                       }
                     }}
                     className="w-full h-full block text-left group/img"
@@ -1006,19 +1040,37 @@ export function ProductCarouselBlock({
 }
 
 function MediaGalleryBlock({
+  postId,
   media,
   layout = 'grid',
   interactive,
   onExpandImage,
 }: {
+  postId?: number;
   media: PostMediaItem[];
   layout?: PostMediaLayout;
   interactive: boolean;
-  onExpandImage: (url: string, caption?: string) => void;
+  onExpandImage: (
+    url: string,
+    caption?: string,
+    list?: ImagePlayerItem[],
+    index?: number
+  ) => void;
 }) {
   const [carouselIdx, setCarouselIdx] = useState(0);
 
   if (media.length === 0) return null;
+
+  const imageItems: ImagePlayerItem[] = media
+    .filter((m) => m.kind !== 'video')
+    .map((m) => ({ url: m.url, caption: m.caption }));
+
+  const openMediaImage = (item: PostMediaItem) => {
+    const idx = imageItems.findIndex(
+      (img) => img.url === item.url && (img.caption || '') === (item.caption || '')
+    );
+    onExpandImage(item.url, item.caption || '', imageItems, idx >= 0 ? idx : 0);
+  };
 
   if (layout === 'carousel') {
     const safeIdx = Math.min(carouselIdx, media.length - 1);
@@ -1030,6 +1082,7 @@ function MediaGalleryBlock({
             kind="video"
             src={active.url}
             caption={active.caption}
+            postId={postId}
             fullWidthOnMobile
           />
         ) : (
@@ -1039,7 +1092,7 @@ function MediaGalleryBlock({
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              onExpandImage(active.url, active.caption || '');
+              openMediaImage(active);
             }}
             className="block w-full text-left"
           >
@@ -1146,6 +1199,7 @@ function MediaGalleryBlock({
               kind="video"
               src={item.url}
               caption={item.caption}
+              postId={postId}
               fullWidthOnMobile={media.length === 1 || layout === 'stack'}
               className={media.length > 1 && layout !== 'stack' ? 'h-full' : ''}
             />
@@ -1158,7 +1212,7 @@ function MediaGalleryBlock({
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              onExpandImage(item.url, item.caption || '');
+              openMediaImage(item);
             }}
             className="w-full block text-left"
           >
@@ -1179,7 +1233,7 @@ function MediaGalleryBlock({
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              onExpandImage(item.url, item.caption || '');
+              openMediaImage(item);
             }}
             className={`relative overflow-hidden rounded-none bg-zinc-900 flex items-center justify-center group text-left ${spanAndAspect}`}
           >
@@ -1223,63 +1277,85 @@ export default function PostTemplateRenderer({
   interactive = true,
   isAuthor = false,
   jobAppliedByMe = false,
+  enrolledByMe = false,
+  enrollmentsCount = 0,
   onPollVoted,
 }: PostTemplateRendererProps) {
   const router = useRouter();
   const { user, apiFetch } = useApp();
 
   const [slideIdx, setSlideIdx] = useState(0);
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
-  const [lightboxCaption, setLightboxCaption] = useState<string>('');
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxImages, setLightboxImages] = useState<ImagePlayerItem[]>([]);
+  const [lightboxIndex, setLightboxIndex] = useState(0);
   const [votingIdx, setVotingIdx] = useState<number | null>(null);
   const [pollError, setPollError] = useState('');
   const [jobApplyOpen, setJobApplyOpen] = useState(false);
   const [hasApplied, setHasApplied] = useState(Boolean(jobAppliedByMe));
+  const [enrolled, setEnrolled] = useState(Boolean(enrolledByMe));
+  const [enrolledCount, setEnrolledCount] = useState(Number(enrollmentsCount ?? 0));
+  const [enrolling, setEnrolling] = useState(false);
 
   useEffect(() => {
     setHasApplied(Boolean(jobAppliedByMe));
   }, [jobAppliedByMe]);
+
+  useEffect(() => {
+    setEnrolled(Boolean(enrolledByMe));
+    setEnrolledCount(Number(enrollmentsCount ?? 0));
+  }, [enrolledByMe, enrollmentsCount]);
+
   const [openLessonId, setOpenLessonId] = useState<string | number | null>(
     courseLessons[0]?.id ?? 0
   );
   const [openTopicKey, setOpenTopicKey] = useState<string | null>(null);
 
-  const openLightbox = (url: string, caption = '') => {
+  const openLightbox = (
+    url: string,
+    caption = '',
+    list?: ImagePlayerItem[],
+    index = 0
+  ) => {
     if (!interactive) return;
-    setLightboxUrl(url);
-    setLightboxCaption(caption);
+    const resolvedList =
+      list && list.length > 0 ? list : [{ url, caption }];
+    setLightboxImages(resolvedList);
+    setLightboxIndex(index >= 0 ? index : 0);
+    setLightboxOpen(true);
   };
 
   const renderLightbox = () => (
-    <Dialog
-      open={Boolean(lightboxUrl)}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen) setLightboxUrl(null);
-      }}
-    >
-      <DialogContent
-        showCloseButton
-        className="max-w-4xl border-none bg-transparent shadow-none p-2 flex flex-col items-center justify-center"
-      >
-        <DialogTitle className="sr-only">
-          {lightboxCaption || 'Expanded photo preview'}
-        </DialogTitle>
-        {lightboxUrl && (
-          <img
-            src={lightboxUrl}
-            alt={lightboxCaption || 'Expanded photo'}
-            referrerPolicy="no-referrer"
-            className="max-h-[82vh] max-w-full rounded-xl object-contain shadow-2xl"
-          />
-        )}
-        {lightboxCaption && (
-          <p className="mt-2 text-sm text-stone-100 max-w-xl text-center">
-            {lightboxCaption}
-          </p>
-        )}
-      </DialogContent>
-    </Dialog>
+    <ImagePlayerModal
+      open={lightboxOpen}
+      images={lightboxImages}
+      initialIndex={lightboxIndex}
+      onClose={() => setLightboxOpen(false)}
+    />
   );
+
+  const handleToggleEnroll = async () => {
+    if (!interactive || enrolling) return;
+    if (!user) {
+      router.push('/auth?mode=login');
+      return;
+    }
+    setEnrolling(true);
+    try {
+      const res = await apiFetch(`/api/courses/${postId}/enroll`, {
+        method: 'POST',
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          enrolled: boolean;
+          enrollmentsCount: number;
+        };
+        setEnrolled(data.enrolled);
+        setEnrolledCount(data.enrollmentsCount);
+      }
+    } finally {
+      setEnrolling(false);
+    }
+  };
 
   const renderPollCard = (inWrapper: boolean) => {
     const options = templateData.pollOptions ?? [];
@@ -1570,6 +1646,42 @@ export default function PostTemplateRenderer({
 
     return (
       <div className={compact ? 'space-y-3' : 'mx-5 mb-4 space-y-4'}>
+        {interactive && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/80 dark:bg-[#101216] px-4 py-3">
+            <div className="flex items-center gap-2 text-xs text-stone-600 dark:text-stone-300">
+              <Users className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55]" />
+              <span className="font-semibold tabular-nums">
+                {enrolledCount.toLocaleString()}{' '}
+                {enrolledCount === 1 ? 'student enrolled' : 'students enrolled'}
+              </span>
+            </div>
+
+            {!isAuthor && (
+              <Button
+                type="button"
+                size="sm"
+                variant={enrolled ? 'outline' : 'default'}
+                disabled={enrolling}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  void handleToggleEnroll();
+                }}
+                className="gap-1.5"
+              >
+                {enrolling ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : enrolled ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <GraduationCap className="w-3.5 h-3.5" />
+                )}
+                <span>{enrolled ? 'Enrolled' : 'Enroll in Course'}</span>
+              </Button>
+            )}
+          </div>
+        )}
+
         {overview && (overview.bodyText || overview.templateData) && (
           <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/70 dark:bg-[#101216] p-4 space-y-3">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#9a3412] dark:text-[#ea8c55]">
@@ -1844,6 +1956,10 @@ export default function PostTemplateRenderer({
           {shown.map((photo, idx) => {
             const isLastWithMore = idx === 3 && remaining > 0;
             const spanFull = shown.length === 3 && idx === 0;
+            const galleryList = images.map((img) => ({
+              url: img.imageUrl,
+              caption: img.caption || '',
+            }));
             return (
               <button
                 key={`${photo.imageUrl}-${idx}`}
@@ -1852,7 +1968,7 @@ export default function PostTemplateRenderer({
                 onClick={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
-                  openLightbox(photo.imageUrl, photo.caption || '');
+                  openLightbox(photo.imageUrl, photo.caption || '', galleryList, idx);
                 }}
                 className={`relative overflow-hidden rounded-lg border border-stone-200/70 dark:border-stone-800 group text-left ${
                   spanFull ? 'col-span-2 aspect-[16/9]' : 'aspect-[4/3]'
@@ -1951,6 +2067,7 @@ export default function PostTemplateRenderer({
       {/* Photo & Video Grid */}
       {media.length > 0 && (
         <MediaGalleryBlock
+          postId={postId}
           media={media}
           layout={templateData.mediaLayout}
           interactive={interactive}

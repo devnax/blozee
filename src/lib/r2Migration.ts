@@ -1,10 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@/db/index.ts';
 import { invalidatePublicPostCaches } from '@/db/queries.ts';
-import { posts, postTags, users } from '@/db/schema.ts';
+import { postMetas, posts, postTags, users } from '@/db/schema.ts';
 import {
   BLOG_CATEGORIES,
   LOCAL_ASSET_R2_KEYS,
@@ -128,7 +128,7 @@ export async function auditR2AndImages(): Promise<R2ImageAuditSummary> {
   const verification = await verifyR2Connection();
   const publicBase = verification.config.publicBaseUrl;
 
-  const [allUsers, allPosts] = await Promise.all([
+  const [allUsers, rawPosts, postMetaRows] = await Promise.all([
     db
       .select({
         id: users.id,
@@ -139,12 +139,31 @@ export async function auditR2AndImages(): Promise<R2ImageAuditSummary> {
     db
       .select({
         id: posts.id,
-        coverImage: posts.coverImage,
         content: posts.content,
-        category: posts.category,
       })
       .from(posts),
+    db
+      .select({
+        postId: postMetas.postId,
+        metaKey: postMetas.metaKey,
+        metaValue: postMetas.metaValue,
+      })
+      .from(postMetas)
+      .where(inArray(postMetas.metaKey, ['coverImage', 'category'])),
   ]);
+
+  const coverByPost = new Map<number, string>();
+  const categoryByPost = new Map<number, string>();
+  for (const m of postMetaRows) {
+    if (m.metaKey === 'coverImage') coverByPost.set(m.postId, m.metaValue);
+    if (m.metaKey === 'category') categoryByPost.set(m.postId, m.metaValue);
+  }
+  const allPosts = rawPosts.map((p) => ({
+    id: p.id,
+    content: p.content,
+    coverImage: coverByPost.get(p.id) ?? '',
+    category: categoryByPost.get(p.id) ?? '',
+  }));
 
   let usersWithLocalOrBase64Images = 0;
   let usersWithR2Images = 0;
@@ -393,21 +412,31 @@ export async function migrateAllImagesToR2(options?: {
   }
 
   // 3. Migrate post covers and inline <img> sources
-  const allPosts = await db
-    .select({
-      id: posts.id,
-      coverImage: posts.coverImage,
-      content: posts.content,
-    })
-    .from(posts);
+  const [rawMigrationPosts, coverMetaRows] = await Promise.all([
+    db
+      .select({
+        id: posts.id,
+        content: posts.content,
+      })
+      .from(posts),
+    db
+      .select({
+        postId: postMetas.postId,
+        metaValue: postMetas.metaValue,
+      })
+      .from(postMetas)
+      .where(eq(postMetas.metaKey, 'coverImage')),
+  ]);
+  const coverMap = new Map(coverMetaRows.map((m) => [m.postId, m.metaValue]));
 
   let postsUpdated = 0;
   let postCoversMigrated = 0;
   let inlineImagesMigrated = 0;
 
-  for (const postRow of allPosts) {
-    const updates: { coverImage?: string; content?: string } = {};
-    const currentCover = (postRow.coverImage || '').trim();
+  for (const postRow of rawMigrationPosts) {
+    let nextContent: string | undefined;
+    let coverUpdated = false;
+    const currentCover = (coverMap.get(postRow.id) || '').trim();
 
     if (currentCover) {
       const nextCover = await migrateImageSource(
@@ -416,8 +445,19 @@ export async function migrateAllImagesToR2(options?: {
         `p${postRow.id}`
       );
       if (nextCover && nextCover !== currentCover) {
-        updates.coverImage = nextCover;
+        await db
+          .insert(postMetas)
+          .values({
+            postId: postRow.id,
+            metaKey: 'coverImage',
+            metaValue: nextCover,
+          })
+          .onConflictDoUpdate({
+            target: [postMetas.postId, postMetas.metaKey],
+            set: { metaValue: nextCover, updatedAt: new Date() },
+          });
         postCoversMigrated++;
+        coverUpdated = true;
       }
     }
 
@@ -437,16 +477,18 @@ export async function migrateAllImagesToR2(options?: {
           }
         }
         if (htmlChanged) {
-          updates.content = nextHtml;
+          nextContent = nextHtml;
         }
       }
     }
 
-    if (updates.coverImage !== undefined || updates.content !== undefined) {
+    if (nextContent !== undefined) {
       await db
         .update(posts)
-        .set({ ...updates, updatedAt: new Date() })
+        .set({ content: nextContent, updatedAt: new Date() })
         .where(eq(posts.id, postRow.id));
+    }
+    if (coverUpdated || nextContent !== undefined) {
       postsUpdated++;
     }
   }
@@ -465,7 +507,7 @@ export async function migrateAllImagesToR2(options?: {
     usersUpdated,
     userPhotosMigrated,
     userBannersMigrated,
-    postsScanned: allPosts.length,
+    postsScanned: rawMigrationPosts.length,
     postsUpdated,
     postCoversMigrated,
     inlineImagesMigrated,
@@ -705,17 +747,33 @@ export function classifyPostCategory(input: {
 }
 
 export async function reclassifyAllPostCategories(): Promise<CategoryMigrationReport> {
-  const [allPosts, allPostTags] = await Promise.all([
+  const [rawPosts, allPostTags, metaRows] = await Promise.all([
+    db.select({ id: posts.id }).from(posts),
+    db.select({ postId: postTags.postId, tag: postTags.tag }).from(postTags),
     db
       .select({
-        id: posts.id,
-        title: posts.title,
-        subtitle: posts.subtitle,
-        category: posts.category,
+        postId: postMetas.postId,
+        metaKey: postMetas.metaKey,
+        metaValue: postMetas.metaValue,
       })
-      .from(posts),
-    db.select({ postId: postTags.postId, tag: postTags.tag }).from(postTags),
+      .from(postMetas)
+      .where(inArray(postMetas.metaKey, ['title', 'subtitle', 'category'])),
   ]);
+
+  const titleByPost = new Map<number, string>();
+  const subtitleByPost = new Map<number, string>();
+  const categoryByPost = new Map<number, string>();
+  for (const m of metaRows) {
+    if (m.metaKey === 'title') titleByPost.set(m.postId, m.metaValue);
+    if (m.metaKey === 'subtitle') subtitleByPost.set(m.postId, m.metaValue);
+    if (m.metaKey === 'category') categoryByPost.set(m.postId, m.metaValue);
+  }
+  const allPosts = rawPosts.map((p) => ({
+    id: p.id,
+    title: titleByPost.get(p.id) ?? '',
+    subtitle: subtitleByPost.get(p.id) ?? '',
+    category: categoryByPost.get(p.id) ?? '',
+  }));
 
   const tagsByPostId = new Map<number, string[]>();
   for (const row of allPostTags) {
@@ -740,9 +798,16 @@ export async function reclassifyAllPostCategories(): Promise<CategoryMigrationRe
 
     if (post.category !== nextCategory) {
       await db
-        .update(posts)
-        .set({ category: nextCategory, updatedAt: new Date() })
-        .where(eq(posts.id, post.id));
+        .insert(postMetas)
+        .values({
+          postId: post.id,
+          metaKey: 'category',
+          metaValue: nextCategory,
+        })
+        .onConflictDoUpdate({
+          target: [postMetas.postId, postMetas.metaKey],
+          set: { metaValue: nextCategory, updatedAt: new Date() },
+        });
 
       changes.push({
         postId: post.id,

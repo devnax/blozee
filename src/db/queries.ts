@@ -26,6 +26,7 @@ import {
   sanitizeTemplateData,
   slugifyTitle,
   slugifyUsernameSeed,
+  stripHtmlToText,
 } from '@/lib/sanitize';
 import type {
   AdminActivityItem,
@@ -50,6 +51,7 @@ import type {
   TrendingWriter,
   UserActivityItem,
   UserActivityType,
+  UserJobApplicationItem,
   UserNotification,
 } from '@/lib/types';
 import { db } from './index.ts';
@@ -57,14 +59,17 @@ import {
   adminSettings,
   authTokens,
   contentReports,
+  courseEnrollments,
   courseLessons,
   courseTopics,
   dailyPostStats,
   jobApplications,
   notifications,
+  postAllowedUsers,
   postCharts,
   postComments,
   postCompares,
+  postCounts,
   postLikes,
   postMedias,
   postMentions,
@@ -164,18 +169,26 @@ async function ensureUserExtendedColumns() {
         ALTER TABLE posts
           ADD COLUMN IF NOT EXISTS slug text NOT NULL DEFAULT '',
           ADD COLUMN IF NOT EXISTS visibility text NOT NULL DEFAULT 'public',
-          ADD COLUMN IF NOT EXISTS allowed_user_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
           ADD COLUMN IF NOT EXISTS scheduled_at timestamp,
-          ADD COLUMN IF NOT EXISTS reposts_count integer NOT NULL DEFAULT 0,
           ADD COLUMN IF NOT EXISTS type text NOT NULL DEFAULT 'feed',
-          ADD COLUMN IF NOT EXISTS template_type text NOT NULL DEFAULT 'text',
-          ADD COLUMN IF NOT EXISTS repost_of_id integer REFERENCES posts(id) ON DELETE CASCADE;
-        ALTER TABLE posts
-          DROP COLUMN IF EXISTS template_data,
-          DROP COLUMN IF EXISTS tags,
-          DROP COLUMN IF EXISTS mentions;
+          ADD COLUMN IF NOT EXISTS template_type text NOT NULL DEFAULT 'text';
         CREATE INDEX IF NOT EXISTS posts_status_published_at_idx ON posts (status, published_at DESC);
-        CREATE INDEX IF NOT EXISTS posts_repost_of_id_idx ON posts (repost_of_id) WHERE repost_of_id IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS post_counts (
+          post_id integer PRIMARY KEY NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+          views_count integer DEFAULT 0 NOT NULL,
+          likes_count integer DEFAULT 0 NOT NULL,
+          comments_count integer DEFAULT 0 NOT NULL,
+          reposts_count integer DEFAULT 0 NOT NULL,
+          updated_at timestamp DEFAULT now() NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS post_allowed_users (
+          id serial PRIMARY KEY NOT NULL,
+          post_id integer NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+          user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          created_at timestamp DEFAULT now() NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS post_allowed_users_post_user_idx ON post_allowed_users (post_id, user_id);
+        CREATE INDEX IF NOT EXISTS post_allowed_users_user_idx ON post_allowed_users (user_id);
         CREATE TABLE IF NOT EXISTS saved_posts (
           id serial PRIMARY KEY NOT NULL,
           post_id integer NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
@@ -187,10 +200,23 @@ async function ensureUserExtendedColumns() {
           id serial PRIMARY KEY NOT NULL,
           post_id integer NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
           user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          repost_post_id integer REFERENCES posts(id) ON DELETE CASCADE,
+          comment text DEFAULT '' NOT NULL,
           created_at timestamp DEFAULT now() NOT NULL
         );
+        ALTER TABLE post_reposts
+          ADD COLUMN IF NOT EXISTS repost_post_id integer REFERENCES posts(id) ON DELETE CASCADE,
+          ADD COLUMN IF NOT EXISTS comment text DEFAULT '' NOT NULL;
         CREATE UNIQUE INDEX IF NOT EXISTS post_reposts_post_user_idx ON post_reposts (post_id, user_id);
+        CREATE INDEX IF NOT EXISTS post_reposts_repost_post_idx ON post_reposts (repost_post_id);
         CREATE INDEX IF NOT EXISTS post_reposts_user_created_idx ON post_reposts (user_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS course_enrollments (
+          id serial PRIMARY KEY NOT NULL,
+          post_id integer NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+          user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          created_at timestamp DEFAULT now() NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS course_enrollments_post_user_idx ON course_enrollments (post_id, user_id);
         CREATE TABLE IF NOT EXISTS post_poll_votes (
           id serial PRIMARY KEY NOT NULL,
           post_id integer NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
@@ -240,7 +266,9 @@ async function ensureUserExtendedColumns() {
         );
         CREATE INDEX IF NOT EXISTS content_reports_status_created_idx ON content_reports (status, created_at DESC);
         ALTER TABLE post_comments
-          ADD COLUMN IF NOT EXISTS parent_id integer REFERENCES post_comments(id) ON DELETE CASCADE;
+          ADD COLUMN IF NOT EXISTS parent_id integer REFERENCES post_comments(id) ON DELETE CASCADE,
+          ADD COLUMN IF NOT EXISTS media_url text NOT NULL DEFAULT '',
+          ADD COLUMN IF NOT EXISTS media_type text NOT NULL DEFAULT '';
         CREATE INDEX IF NOT EXISTS post_comments_post_parent_idx ON post_comments (post_id, parent_id, created_at);
         ALTER TABLE notifications
           ALTER COLUMN post_id DROP NOT NULL;
@@ -294,8 +322,110 @@ async function ensureUserExtendedColumns() {
         CREATE INDEX IF NOT EXISTS job_applications_post_idx ON job_applications (post_id, created_at);
       `);
 
+      // Non-destructive backfill if legacy columns still exist on posts
+      await db.execute(sql`
+        DO $$
+        BEGIN
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_name = 'posts' AND column_name = 'views_count'
+          ) THEN
+            INSERT INTO post_counts (post_id, views_count, likes_count, comments_count, reposts_count, updated_at)
+            SELECT id, COALESCE(views_count, 0), COALESCE(likes_count, 0), COALESCE(comments_count, 0), COALESCE(reposts_count, 0), NOW()
+            FROM posts
+            ON CONFLICT (post_id) DO NOTHING;
+          ELSE
+            INSERT INTO post_counts (post_id, views_count, likes_count, comments_count, reposts_count, updated_at)
+            SELECT id, 0, 0, 0, 0, NOW()
+            FROM posts
+            ON CONFLICT (post_id) DO NOTHING;
+          END IF;
+
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_name = 'posts' AND column_name = 'allowed_user_ids'
+          ) THEN
+            INSERT INTO post_allowed_users (post_id, user_id)
+            SELECT p.id, (elem::text)::int
+            FROM posts p, jsonb_array_elements(p.allowed_user_ids) AS elem
+            WHERE jsonb_typeof(p.allowed_user_ids) = 'array'
+              AND (elem::text) ~ '^[0-9]+$'
+              AND EXISTS (SELECT 1 FROM users u WHERE u.id = (elem::text)::int)
+            ON CONFLICT (post_id, user_id) DO NOTHING;
+          END IF;
+
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_name = 'posts' AND column_name = 'repost_of_id'
+          ) THEN
+            INSERT INTO post_reposts (post_id, user_id, repost_post_id, comment, created_at)
+            SELECT p.repost_of_id, p.author_id, p.id, COALESCE(p.subtitle, ''), p.created_at
+            FROM posts p
+            WHERE p.repost_of_id IS NOT NULL
+              AND EXISTS (SELECT 1 FROM posts orig WHERE orig.id = p.repost_of_id)
+            ON CONFLICT (post_id, user_id) DO UPDATE
+              SET repost_post_id = COALESCE(post_reposts.repost_post_id, EXCLUDED.repost_post_id),
+                  comment = CASE WHEN post_reposts.comment = '' THEN EXCLUDED.comment ELSE post_reposts.comment END;
+          END IF;
+
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_name = 'posts' AND column_name = 'title'
+          ) THEN
+            INSERT INTO post_metas (post_id, meta_key, meta_value)
+            SELECT id, 'title', title FROM posts WHERE COALESCE(title, '') <> ''
+            ON CONFLICT (post_id, meta_key) DO NOTHING;
+          END IF;
+
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_name = 'posts' AND column_name = 'subtitle'
+          ) THEN
+            INSERT INTO post_metas (post_id, meta_key, meta_value)
+            SELECT id, 'subtitle', subtitle FROM posts WHERE COALESCE(subtitle, '') <> ''
+            ON CONFLICT (post_id, meta_key) DO NOTHING;
+          END IF;
+
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_name = 'posts' AND column_name = 'excerpt'
+          ) THEN
+            INSERT INTO post_metas (post_id, meta_key, meta_value)
+            SELECT id, 'excerpt', excerpt FROM posts WHERE COALESCE(excerpt, '') <> ''
+            ON CONFLICT (post_id, meta_key) DO NOTHING;
+          END IF;
+
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_name = 'posts' AND column_name = 'cover_image'
+          ) THEN
+            INSERT INTO post_metas (post_id, meta_key, meta_value)
+            SELECT id, 'cover_image', cover_image FROM posts WHERE COALESCE(cover_image, '') <> ''
+            ON CONFLICT (post_id, meta_key) DO NOTHING;
+          END IF;
+
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_name = 'posts' AND column_name = 'category'
+          ) THEN
+            INSERT INTO post_metas (post_id, meta_key, meta_value)
+            SELECT id, 'category', category FROM posts WHERE COALESCE(category, '') <> ''
+            ON CONFLICT (post_id, meta_key) DO NOTHING;
+          END IF;
+
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_name = 'posts' AND column_name = 'content_type'
+          ) THEN
+            INSERT INTO post_metas (post_id, meta_key, meta_value)
+            SELECT id, 'content_type', content_type FROM posts WHERE COALESCE(content_type, '') = 'markdown'
+            ON CONFLICT (post_id, meta_key) DO NOTHING;
+          END IF;
+        END $$;
+      `);
+
       const missingSlugRows = await db
-        .select({ id: posts.id, title: posts.title })
+        .select({ id: posts.id })
         .from(posts)
         .where(or(eq(posts.slug, ''), isNull(posts.slug)));
 
@@ -307,12 +437,9 @@ async function ensureUserExtendedColumns() {
         const usedSlugs = new Set(existingSlugsRes.map((r) => r.slug));
 
         for (const row of missingSlugRows) {
-          const base = slugifyTitle(row.title);
-          let candidate = base;
-          let counter = 2;
+          let candidate = `post-${crypto.randomBytes(16).toString('hex')}`.slice(0, 38);
           while (usedSlugs.has(candidate)) {
-            candidate = `${base}-${counter}`;
-            counter += 1;
+            candidate = `post-${crypto.randomBytes(16).toString('hex')}`.slice(0, 38);
           }
           usedSlugs.add(candidate);
           await db.update(posts).set({ slug: candidate }).where(eq(posts.id, row.id));
@@ -774,25 +901,12 @@ const postCardSelection = {
   id: posts.id,
   authorId: posts.authorId,
   slug: posts.slug,
-  title: posts.title,
-  subtitle: posts.subtitle,
-  contentType: posts.contentType,
-  content: sql<string>`CASE WHEN ${posts.type} = 'feed' OR ${posts.templateType} IN ('post', 'text') THEN ${posts.content} ELSE '' END`,
-  excerpt: posts.excerpt,
-  coverImage: posts.coverImage,
-  category: posts.category,
+  content: sql<string>`CASE WHEN ${posts.type} IN ('feed', 'article') OR ${posts.templateType} IN ('post', 'text', 'article') THEN ${posts.content} ELSE '' END`,
   status: posts.status,
   visibility: posts.visibility,
-  allowedUserIds: posts.allowedUserIds,
   scheduledAt: posts.scheduledAt,
   type: posts.type,
   templateType: posts.templateType,
-  repostOfId: posts.repostOfId,
-  readingTimeMinutes: posts.readingTimeMinutes,
-  viewsCount: posts.viewsCount,
-  likesCount: posts.likesCount,
-  commentsCount: posts.commentsCount,
-  repostsCount: posts.repostsCount,
   publishedAt: posts.publishedAt,
   createdAt: posts.createdAt,
   updatedAt: posts.updatedAt,
@@ -802,26 +916,12 @@ const sidebarPostSelection = {
   id: posts.id,
   authorId: posts.authorId,
   slug: posts.slug,
-  title: posts.title,
-  subtitle: sql<string>`''`,
-  contentType: posts.contentType,
-  content: sql<string>`''`,
-  excerpt: sql<string>`''`,
-  coverImage: sql<string>`''`,
-  category: posts.category,
-  tags: sql<string[]>`'[]'::jsonb`,
+  content: sql<string>`LEFT(${posts.content}, 240)`,
   status: posts.status,
   visibility: posts.visibility,
-  allowedUserIds: sql<number[]>`'[]'::jsonb`,
   scheduledAt: posts.scheduledAt,
   type: posts.type,
-  templateType: sql<PostTemplateType>`'text'`,
-  repostOfId: sql<number | null>`NULL`,
-  readingTimeMinutes: posts.readingTimeMinutes,
-  viewsCount: posts.viewsCount,
-  likesCount: posts.likesCount,
-  commentsCount: posts.commentsCount,
-  repostsCount: posts.repostsCount,
+  templateType: posts.templateType,
   publishedAt: posts.publishedAt,
   createdAt: posts.createdAt,
   updatedAt: posts.updatedAt,
@@ -839,9 +939,9 @@ function canViewerAccessPost(
     status: string;
     authorId: number;
     visibility?: string | null;
-    allowedUserIds?: number[] | null;
     scheduledAt?: Date | null;
   },
+  allowedUserIds: number[] = [],
   viewerId?: number | null,
   isAdmin = false
 ): boolean {
@@ -852,8 +952,7 @@ function canViewerAccessPost(
   if (vis === 'only_me') return false;
   if (vis === 'specific') {
     if (!viewerId) return false;
-    const allowed = Array.isArray(post.allowedUserIds) ? post.allowedUserIds : [];
-    return allowed.includes(viewerId);
+    return allowedUserIds.includes(viewerId);
   }
   return true;
 }
@@ -887,34 +986,30 @@ function mapPostRow(
     authorBio: row.author.bio,
     authorFollowersCount: followersMap ? (followersMap.get(row.post.authorId) ?? 0) : 0,
     authorFollowedByMe: followedAuthorSet ? followedAuthorSet.has(row.post.authorId) : false,
-    title: row.post.title,
-    subtitle: row.post.subtitle,
-    contentType: row.post.contentType === 'markdown' ? 'markdown' : 'text',
+    title: '',
+    subtitle: '',
+    contentType: 'text',
     content: row.post.content || '',
-    contentHtml:
-      row.post.contentType === 'markdown' && row.post.content
-        ? markdownToHtml(row.post.content)
-        : row.post.content || '',
-    excerpt: row.post.excerpt,
-    coverImage: row.post.coverImage,
-    category: normalizeCategory(row.post.category),
+    contentHtml: row.post.content || '',
+    excerpt: '',
+    coverImage: '',
+    category: 'Essays',
     tags: [],
     status: row.post.status === 'draft' ? 'draft' : 'published',
     visibility: normalizeVisibility(row.post.visibility),
-    allowedUserIds: Array.isArray(row.post.allowedUserIds) ? row.post.allowedUserIds : [],
+    allowedUserIds: [],
     scheduledAt: row.post.scheduledAt ? row.post.scheduledAt.toISOString() : null,
     mentions: [],
     type: postType,
     templateType,
     templateData: {},
     pollResults: null,
-    repostOfId: row.post.repostOfId ?? null,
+    repostOfId: null,
     repostedPost: null,
-    readingTimeMinutes: row.post.readingTimeMinutes,
-    viewsCount: row.post.viewsCount,
-    likesCount: row.post.likesCount,
-    commentsCount: row.post.commentsCount,
-    repostsCount: row.post.repostsCount ?? 0,
+    viewsCount: 0,
+    likesCount: 0,
+    commentsCount: 0,
+    repostsCount: 0,
     likedByMe: likedSet ? likedSet.has(row.post.id) : false,
     savedByMe: savedSet ? savedSet.has(row.post.id) : false,
     repostedByMe: repostedSet ? repostedSet.has(row.post.id) : false,
@@ -1032,7 +1127,16 @@ async function syncNormalizedPostData(
   postId: number,
   tags: string[],
   td: PostTemplateData,
-  mentions: string[] = []
+  mentions: string[] = [],
+  metaFields?: {
+    title?: string;
+    subtitle?: string;
+    excerpt?: string;
+    coverImage?: string;
+    category?: string;
+    contentType?: 'text' | 'markdown';
+    allowedUserIds?: number[];
+  }
 ) {
   await Promise.all([
     tx.delete(postTags).where(eq(postTags.postId, postId)),
@@ -1044,7 +1148,17 @@ async function syncNormalizedPostData(
     tx.delete(postQas).where(eq(postQas.postId, postId)),
     tx.delete(postCompares).where(eq(postCompares.postId, postId)),
     tx.delete(postMetas).where(eq(postMetas.postId, postId)),
+    ...(metaFields?.allowedUserIds !== undefined
+      ? [tx.delete(postAllowedUsers).where(eq(postAllowedUsers.postId, postId))]
+      : []),
   ]);
+
+  if (metaFields?.allowedUserIds && metaFields.allowedUserIds.length > 0) {
+    await tx
+      .insert(postAllowedUsers)
+      .values(metaFields.allowedUserIds.map((userId) => ({ postId, userId })))
+      .onConflictDoNothing();
+  }
 
   const normalizedTags = Array.from(
     new Set(tags.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean))
@@ -1128,7 +1242,7 @@ async function syncNormalizedPostData(
   if (Array.isArray(td.pollOptions) && td.pollOptions.length > 0) {
     await tx.insert(postPolls).values({
       postId,
-      question: '',
+      question: td.pollQuestion || '',
       options: td.pollOptions,
     });
   }
@@ -1175,6 +1289,24 @@ async function syncNormalizedPostData(
   }
 
   const metaRows: Array<{ postId: number; metaKey: string; metaValue: string }> = [];
+  if (metaFields?.title?.trim()) {
+    metaRows.push({ postId, metaKey: 'title', metaValue: metaFields.title.trim() });
+  }
+  if (metaFields?.subtitle?.trim()) {
+    metaRows.push({ postId, metaKey: 'subtitle', metaValue: metaFields.subtitle.trim() });
+  }
+  if (metaFields?.excerpt?.trim()) {
+    metaRows.push({ postId, metaKey: 'excerpt', metaValue: metaFields.excerpt.trim() });
+  }
+  if (metaFields?.coverImage?.trim()) {
+    metaRows.push({ postId, metaKey: 'cover_image', metaValue: metaFields.coverImage.trim() });
+  }
+  if (metaFields?.category?.trim()) {
+    metaRows.push({ postId, metaKey: 'category', metaValue: metaFields.category.trim() });
+  }
+  if (metaFields?.contentType === 'markdown') {
+    metaRows.push({ postId, metaKey: 'content_type', metaValue: 'markdown' });
+  }
   if (td.mediaLayout) {
     metaRows.push({ postId, metaKey: 'media_layout', metaValue: td.mediaLayout });
   }
@@ -1183,6 +1315,13 @@ async function syncNormalizedPostData(
   }
   if (td.job && typeof td.job === 'object') {
     metaRows.push({ postId, metaKey: 'job_json', metaValue: JSON.stringify(td.job) });
+  }
+  if (td.courseOverview && typeof td.courseOverview === 'object') {
+    metaRows.push({
+      postId,
+      metaKey: 'course_overview_json',
+      metaValue: JSON.stringify(td.courseOverview),
+    });
   }
   if (metaRows.length > 0) {
     await tx.insert(postMetas).values(metaRows);
@@ -1198,6 +1337,12 @@ async function attachNormalizedPostData(mappedPosts: BlogPost[]): Promise<BlogPo
       p_id AS post_id,
       COALESCE((SELECT json_agg(t.tag) FROM post_tags t WHERE t.post_id = p_id), '[]'::json) AS tags,
       COALESCE((SELECT json_agg(m.username) FROM post_mentions m WHERE m.post_id = p_id), '[]'::json) AS mentions,
+      COALESCE((SELECT json_agg(pau.user_id) FROM post_allowed_users pau WHERE pau.post_id = p_id), '[]'::json) AS allowed_user_ids,
+      (SELECT row_to_json(pcnt) FROM (
+        SELECT views_count, likes_count, comments_count, reposts_count FROM post_counts WHERE post_id = p_id LIMIT 1
+      ) pcnt) AS counts,
+      (SELECT pr.post_id FROM post_reposts pr WHERE pr.repost_post_id = p_id LIMIT 1) AS repost_of_id,
+      (SELECT count(*)::int FROM course_enrollments ce WHERE ce.post_id = p_id) AS enrollments_count,
       COALESCE((SELECT json_agg(row_to_json(pm) ORDER BY pm.position ASC) FROM (
         SELECT media_type, url, name, caption, layout, mime_type, size_bytes, position
         FROM post_medias WHERE post_id = p_id
@@ -1227,6 +1372,15 @@ async function attachNormalizedPostData(mappedPosts: BlogPost[]): Promise<BlogPo
     post_id: number;
     tags: string[] | null;
     mentions: string[] | null;
+    allowed_user_ids: number[] | null;
+    counts: {
+      views_count: number;
+      likes_count: number;
+      comments_count: number;
+      reposts_count: number;
+    } | null;
+    repost_of_id: number | null;
+    enrollments_count: number | null;
     medias: Array<{
       media_type: string;
       url: string;
@@ -1296,6 +1450,7 @@ async function attachNormalizedPostData(mappedPosts: BlogPost[]): Promise<BlogPo
     if (layoutMeta) td.mediaLayout = layoutMeta as PostTemplateData['mediaLayout'];
 
     if (agg.poll && Array.isArray(agg.poll.options) && agg.poll.options.length > 0) {
+      if (agg.poll.question) td.pollQuestion = agg.poll.question;
       td.pollOptions = agg.poll.options;
     }
 
@@ -1342,8 +1497,43 @@ async function attachNormalizedPostData(mappedPosts: BlogPost[]): Promise<BlogPo
       }
     }
 
+    const courseOverviewRaw = metaMap.get('course_overview_json');
+    if (courseOverviewRaw) {
+      try {
+        td.courseOverview = JSON.parse(courseOverviewRaw);
+      } catch {
+        // ignore malformed json
+      }
+    }
+
+    const metaTitle = metaMap.get('title') ?? '';
+    const metaSubtitle = metaMap.get('subtitle') ?? '';
+    const metaExcerpt = metaMap.get('excerpt') ?? '';
+    const metaCoverImage = metaMap.get('cover_image') ?? '';
+    const metaCategory = metaMap.get('category') ?? '';
+    const metaContentType = metaMap.get('content_type') === 'markdown' ? 'markdown' : 'text';
+    const rawContent = p.content || '';
+    const computedHtml =
+      metaContentType === 'markdown' && rawContent
+        ? markdownToHtml(rawContent)
+        : rawContent;
+
     return {
       ...p,
+      title: metaTitle || (td.job?.jobTitle ?? ''),
+      subtitle: metaSubtitle,
+      excerpt: metaExcerpt,
+      coverImage: metaCoverImage,
+      category: normalizeCategory(metaCategory),
+      contentType: metaContentType,
+      contentHtml: computedHtml,
+      allowedUserIds: Array.isArray(agg.allowed_user_ids) ? agg.allowed_user_ids : [],
+      repostOfId: agg.repost_of_id ?? null,
+      viewsCount: Number(agg.counts?.views_count ?? 0),
+      likesCount: Number(agg.counts?.likes_count ?? 0),
+      commentsCount: Number(agg.counts?.comments_count ?? 0),
+      repostsCount: Number(agg.counts?.reposts_count ?? 0),
+      enrollmentsCount: Number(agg.enrollments_count ?? 0),
       tags: agg.tags ?? [],
       mentions: agg.mentions ?? [],
       templateData: td,
@@ -1357,60 +1547,60 @@ async function attachRepostedAndPollData(
 ): Promise<BlogPost[]> {
   if (mappedPosts.length === 0) return mappedPosts;
 
+  const withNormalized = await attachNormalizedPostData(mappedPosts);
+
   const repostIds = Array.from(
     new Set(
-      mappedPosts
+      withNormalized
         .map((p) => p.repostOfId)
         .filter((id): id is number => typeof id === 'number' && id > 0)
     )
   );
 
-  const [withNormalized, origRows] = await Promise.all([
-    attachNormalizedPostData(mappedPosts),
-    repostIds.length > 0
-      ? db
-          .select({
-            post: postCardSelection,
-            author: authorPublicSelection,
-          })
-          .from(posts)
-          .innerJoin(users, eq(posts.authorId, users.id))
-          .where(and(inArray(posts.id, repostIds), eq(posts.status, 'published')))
-      : Promise.resolve([]),
-  ]);
-
   let nextPosts = withNormalized;
-  if (origRows.length > 0) {
+  if (repostIds.length > 0) {
+    const origRows = await db
+      .select({
+        post: postCardSelection,
+        author: authorPublicSelection,
+      })
+      .from(posts)
+      .innerJoin(users, eq(posts.authorId, users.id))
+      .where(and(inArray(posts.id, repostIds), eq(posts.status, 'published')));
 
-    const origMap = new Map<number, EmbeddedOriginalPost>();
-    for (const row of origRows) {
-      const tType = normalizeTemplateType(row.post.templateType);
-      origMap.set(row.post.id, {
-        id: row.post.id,
-        slug: row.post.slug || String(row.post.id),
-        authorId: row.post.authorId,
-        authorUsername: row.author.username || '',
-        authorName: row.author.displayName,
-        authorPhoto: row.author.photoUrl,
-        title: row.post.title,
-        subtitle: row.post.subtitle,
-        excerpt: row.post.excerpt,
-        coverImage: row.post.coverImage,
-        category: normalizeCategory(row.post.category),
-        tags: [],
-        readingTimeMinutes: row.post.readingTimeMinutes,
-        type: normalizePostType(row.post.type, tType),
-        templateType: tType,
-        templateData: {},
-        publishedAt: row.post.publishedAt.toISOString(),
-      });
+    if (origRows.length > 0) {
+      const origMappedBase = origRows.map((row) => mapPostRow(row));
+      const origHydrated = await attachNormalizedPostData(origMappedBase);
+      const origWithLessons = await attachCourseLessonsToPosts(origHydrated);
+
+      const origMap = new Map<number, EmbeddedOriginalPost>();
+      for (const orig of origWithLessons) {
+        origMap.set(orig.id, {
+          id: orig.id,
+          slug: orig.slug || String(orig.id),
+          authorId: orig.authorId,
+          authorUsername: orig.authorUsername || '',
+          authorName: orig.authorName,
+          authorPhoto: orig.authorPhoto,
+          title: orig.title,
+          subtitle: orig.subtitle,
+          contentHtml: orig.contentHtml,
+          excerpt: orig.excerpt,
+          coverImage: orig.coverImage,
+          category: orig.category,
+          tags: orig.tags,
+          type: orig.type,
+          templateType: orig.templateType || 'post',
+          templateData: orig.templateData || {},
+          courseLessons: orig.courseLessons,
+          publishedAt: orig.publishedAt,
+        });
+      }
+
+      nextPosts = withNormalized.map((p) =>
+        p.repostOfId ? { ...p, repostedPost: origMap.get(p.repostOfId) ?? null } : p
+      );
     }
-
-    nextPosts = withNormalized.map((p) =>
-      p.repostOfId ? { ...p, repostedPost: origMap.get(p.repostOfId) ?? null } : p
-    );
-  } else {
-    nextPosts = withNormalized;
   }
 
   return attachPollResults(nextPosts, viewerId);
@@ -1493,6 +1683,7 @@ export async function listPublishedPosts(options: {
   category?: string;
   tag?: string;
   search?: string;
+  type?: PostType | 'all';
   sort?: 'hot' | 'latest' | 'trending' | 'following';
   viewerId?: number | null;
   limit?: number;
@@ -1508,19 +1699,18 @@ async function getCategoryCountsCached(): Promise<Record<string, number>> {
     return global._categoryCountsCache.data;
   }
 
-  const catRows = await db
-    .select({
-      category: posts.category,
-      count: sql<number>`count(*)`,
-    })
-    .from(posts)
-    .where(eq(posts.status, 'published'))
-    .groupBy(posts.category);
+  const catRes = await db.execute(sql`
+    SELECT COALESCE(pm.meta_value, '') AS category, count(*)::int AS cnt
+    FROM posts p
+    LEFT JOIN post_metas pm ON pm.post_id = p.id AND pm.meta_key = 'category'
+    WHERE p.status = 'published'
+    GROUP BY COALESCE(pm.meta_value, '')
+  `);
 
   const categoryCounts: Record<string, number> = { All: 0 };
   for (const c of BLOG_CATEGORIES) categoryCounts[c] = 0;
-  for (const r of catRows) {
-    const n = Number(r.count);
+  for (const r of catRes.rows as Array<{ category: string; cnt: number }>) {
+    const n = Number(r.cnt ?? 0);
     categoryCounts.All += n;
     if (!r.category) continue;
     categoryCounts[r.category] = n;
@@ -1548,7 +1738,7 @@ async function applyViewerFlagsToPosts(
   const postIds = basePosts.map((p) => p.id);
   const authorIds = Array.from(new Set(basePosts.map((p) => p.authorId)));
 
-  const [likes, saves, reposts, follows, appliedJobs] = await Promise.all([
+  const [likes, saves, reposts, follows, appliedJobs, enrollments] = await Promise.all([
     db
       .select({ postId: postLikes.postId })
       .from(postLikes)
@@ -1576,6 +1766,15 @@ async function applyViewerFlagsToPosts(
           inArray(jobApplications.postId, postIds)
         )
       ),
+    db
+      .select({ postId: courseEnrollments.postId })
+      .from(courseEnrollments)
+      .where(
+        and(
+          eq(courseEnrollments.userId, viewerId),
+          inArray(courseEnrollments.postId, postIds)
+        )
+      ),
   ]);
 
   const likedSet = new Set(likes.map((l) => l.postId));
@@ -1583,6 +1782,7 @@ async function applyViewerFlagsToPosts(
   const repostedSet = new Set(reposts.map((r) => r.postId));
   const followedSet = new Set(follows.map((f) => f.followingId));
   const appliedSet = new Set(appliedJobs.map((a) => a.postId));
+  const enrolledSet = new Set(enrollments.map((e) => e.postId));
 
   const flagged = basePosts.map((post) => ({
     ...post,
@@ -1590,6 +1790,7 @@ async function applyViewerFlagsToPosts(
     savedByMe: savedSet.has(post.id),
     repostedByMe: repostedSet.has(post.id),
     jobAppliedByMe: appliedSet.has(post.id),
+    enrolledByMe: enrolledSet.has(post.id),
     authorFollowedByMe: followedSet.has(post.authorId),
   }));
 
@@ -1600,6 +1801,7 @@ export async function listPublishedPostsFeed(options: {
   category?: string;
   tag?: string;
   search?: string;
+  type?: PostType | 'all';
   sort?: 'hot' | 'latest' | 'trending' | 'following';
   viewerId?: number | null;
   limit?: number;
@@ -1616,6 +1818,7 @@ export async function listPublishedPostsFeed(options: {
     const limit =
       options.limit && options.limit > 0 ? Math.min(options.limit, 100) : 50;
     const effectiveSort = options.sort ?? 'hot';
+    const filterType = options.type && options.type !== 'all' ? options.type : undefined;
 
     if (effectiveSort === 'following' && !options.viewerId) {
       const categoryCounts = await getCategoryCountsCached();
@@ -1624,6 +1827,7 @@ export async function listPublishedPostsFeed(options: {
 
     const isDefaultHomeQuery =
       !options.viewerId &&
+      !filterType &&
       (!options.category || options.category === 'All') &&
       !options.tag?.trim() &&
       !options.search?.trim() &&
@@ -1659,12 +1863,16 @@ export async function listPublishedPostsFeed(options: {
           eq(posts.authorId, options.viewerId),
           and(
             eq(posts.visibility, 'specific'),
-            sql`${posts.allowedUserIds} @> ${JSON.stringify([options.viewerId])}::jsonb`
+            sql`EXISTS (SELECT 1 FROM post_allowed_users pau WHERE pau.post_id = ${posts.id} AND pau.user_id = ${options.viewerId})`
           )
         )!
       );
     } else {
       conditions.push(eq(posts.visibility, 'public'));
+    }
+
+    if (filterType) {
+      conditions.push(eq(posts.type, filterType));
     }
 
     if (effectiveSort === 'following' && options.viewerId) {
@@ -1673,8 +1881,52 @@ export async function listPublishedPostsFeed(options: {
       );
     }
 
+    // Discover feed: show user's friends (following) and friends of friends posts when the user has a network with posts
+    let restrictDiscoverToNetwork = false;
+    if (
+      effectiveSort === 'hot' &&
+      options.viewerId &&
+      !filterType &&
+      !options.tag?.trim() &&
+      !options.search?.trim()
+    ) {
+      const networkCheck = await db.execute(sql`
+        SELECT 1
+        FROM posts p
+        WHERE p.status = 'published'
+          AND (
+            p.author_id = ${options.viewerId}
+            OR p.author_id IN (SELECT following_id FROM user_follows WHERE follower_id = ${options.viewerId})
+            OR p.author_id IN (
+              SELECT uf2.following_id
+              FROM user_follows uf1
+              JOIN user_follows uf2 ON uf1.following_id = uf2.follower_id
+              WHERE uf1.follower_id = ${options.viewerId}
+            )
+          )
+        LIMIT 1
+      `);
+      if ((networkCheck.rows?.length ?? 0) > 0) {
+        restrictDiscoverToNetwork = true;
+        conditions.push(
+          sql`(
+            ${posts.authorId} = ${options.viewerId}
+            OR ${posts.authorId} IN (SELECT following_id FROM user_follows WHERE follower_id = ${options.viewerId})
+            OR ${posts.authorId} IN (
+              SELECT uf2.following_id
+              FROM user_follows uf1
+              JOIN user_follows uf2 ON uf1.following_id = uf2.follower_id
+              WHERE uf1.follower_id = ${options.viewerId}
+            )
+          )`
+        );
+      }
+    }
+
     if (options.category && options.category !== 'All') {
-      conditions.push(eq(posts.category, options.category));
+      conditions.push(
+        sql`EXISTS (SELECT 1 FROM post_metas pm WHERE pm.post_id = ${posts.id} AND pm.meta_key = 'category' AND pm.meta_value = ${options.category})`
+      );
     }
 
     if (options.tag?.trim()) {
@@ -1689,29 +1941,28 @@ export async function listPublishedPostsFeed(options: {
       const q = `%${options.search!.trim()}%`;
       conditions.push(
         or(
-          ilike(posts.title, q),
-          ilike(posts.subtitle, q),
-          ilike(posts.excerpt, q),
-          ilike(posts.category, q),
-          ilike(users.displayName, q)
+          ilike(posts.content, q),
+          ilike(users.displayName, q),
+          sql`EXISTS (SELECT 1 FROM post_metas pm WHERE pm.post_id = ${posts.id} AND pm.meta_key IN ('title', 'subtitle', 'excerpt', 'category', 'job_json', 'products_json') AND pm.meta_value ILIKE ${q})`,
+          sql`EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = ${posts.id} AND pt.tag ILIKE ${q})`
         )!
       );
     }
 
-    const hotScoreExpr = sql`(${posts.likesCount} * 4 + ${posts.commentsCount} * 6 + ${posts.repostsCount} * 5 + ${posts.viewsCount})`;
-    const trendingScoreExpr = sql`(${posts.likesCount} * 5 + ${posts.commentsCount} * 8 + ${posts.repostsCount} * 10 + ${posts.viewsCount})`;
+    const hotScoreExpr = sql`(COALESCE(${postCounts.likesCount}, 0) * 4 + COALESCE(${postCounts.commentsCount}, 0) * 6 + COALESCE(${postCounts.repostsCount}, 0) * 5 + COALESCE(${postCounts.viewsCount}, 0))`;
+    const trendingScoreExpr = sql`(COALESCE(${postCounts.likesCount}, 0) * 5 + COALESCE(${postCounts.commentsCount}, 0) * 8 + COALESCE(${postCounts.repostsCount}, 0) * 10 + COALESCE(${postCounts.viewsCount}, 0))`;
     const orderClauses =
-      effectiveSort === 'latest' || effectiveSort === 'following'
+      effectiveSort === 'latest' || effectiveSort === 'following' || filterType
         ? [desc(posts.publishedAt)]
         : effectiveSort === 'trending'
           ? [desc(trendingScoreExpr), desc(posts.publishedAt)]
           : options.viewerId
             ? [
                 desc(
-                  sql`EXISTS (SELECT 1 FROM user_follows uf WHERE uf.follower_id = ${options.viewerId} AND uf.following_id = ${posts.authorId})`
+                  sql`CASE WHEN ${posts.authorId} = ${options.viewerId} OR EXISTS (SELECT 1 FROM user_follows uf WHERE uf.follower_id = ${options.viewerId} AND uf.following_id = ${posts.authorId}) THEN 2 WHEN ${restrictDiscoverToNetwork} THEN 1 ELSE 0 END`
                 ),
-                desc(hotScoreExpr),
                 desc(posts.publishedAt),
+                desc(hotScoreExpr),
               ]
             : [desc(hotScoreExpr), desc(posts.publishedAt)];
 
@@ -1739,6 +1990,7 @@ export async function listPublishedPostsFeed(options: {
         })
         .from(posts)
         .innerJoin(users, eq(posts.authorId, users.id))
+        .leftJoin(postCounts, eq(postCounts.postId, posts.id))
         .where(whereExpr)
         .orderBy(...orderClauses)
         .limit(limit)
@@ -1830,7 +2082,8 @@ export async function listAuthorPublishedPosts(
       .orderBy(desc(posts.publishedAt))
       .limit(limitCount);
 
-    return rows.map((row) => mapPostRow(row));
+    const mapped = rows.map((row) => mapPostRow(row));
+    return await attachNormalizedPostData(mapped);
   } catch (error) {
     console.error('Database query failed (listAuthorPublishedPosts):', error);
     throw new Error('Unable to load author archive.', { cause: error });
@@ -1843,22 +2096,27 @@ export async function listRelatedPosts(
   limitCount = 6
 ): Promise<BlogPost[]> {
   try {
-    const sameCat = await db
-      .select({ post: sidebarPostSelection, author: sidebarAuthorSelection })
-      .from(posts)
-      .innerJoin(users, eq(posts.authorId, users.id))
-      .where(
-        and(
-          eq(posts.status, 'published'),
-          ne(posts.id, postId),
-          eq(posts.category, category)
-        )
-      )
-      .orderBy(desc(sql`(${posts.likesCount} * 4 + ${posts.viewsCount})`))
-      .limit(limitCount);
+    const sameCat = category
+      ? await db
+          .select({ post: sidebarPostSelection, author: sidebarAuthorSelection })
+          .from(posts)
+          .innerJoin(users, eq(posts.authorId, users.id))
+          .leftJoin(postCounts, eq(postCounts.postId, posts.id))
+          .where(
+            and(
+              eq(posts.status, 'published'),
+              ne(posts.id, postId),
+              sql`EXISTS (SELECT 1 FROM post_metas pm WHERE pm.post_id = ${posts.id} AND pm.meta_key = 'category' AND pm.meta_value = ${category})`
+            )
+          )
+          .orderBy(
+            desc(sql`(COALESCE(${postCounts.likesCount}, 0) * 4 + COALESCE(${postCounts.viewsCount}, 0))`)
+          )
+          .limit(limitCount)
+      : [];
 
     if (sameCat.length >= limitCount) {
-      return sameCat.map((r) => mapPostRow(r));
+      return await attachNormalizedPostData(sameCat.map((r) => mapPostRow(r)));
     }
 
     const existingIds = [postId, ...sameCat.map((r) => r.post.id)];
@@ -1878,7 +2136,7 @@ export async function listRelatedPosts(
       .orderBy(desc(posts.publishedAt))
       .limit(limitCount - sameCat.length);
 
-    return [...sameCat, ...fallback].map((r) => mapPostRow(r));
+    return await attachNormalizedPostData([...sameCat, ...fallback].map((r) => mapPostRow(r)));
   } catch (error) {
     console.error('Database query failed (listRelatedPosts):', error);
     return [];
@@ -1934,13 +2192,15 @@ export async function listRepostedPosts(
         repostedAt: postReposts.createdAt,
       })
       .from(postReposts)
-      .innerJoin(posts, eq(postReposts.postId, posts.id))
+      .innerJoin(
+        posts,
+        sql`${posts.id} = COALESCE(${postReposts.repostPostId}, ${postReposts.postId})`
+      )
       .innerJoin(users, eq(posts.authorId, users.id))
       .where(
         and(
           eq(postReposts.userId, targetUserId),
-          eq(posts.status, 'published'),
-          ne(posts.authorId, targetUserId)
+          eq(posts.status, 'published')
         )
       )
       .orderBy(desc(postReposts.createdAt));
@@ -1970,7 +2230,17 @@ export async function getPostByIdForViewer(
       .limit(1);
 
     if (!row) return null;
-    if (!canViewerAccessPost(row.post, viewerId)) {
+    const allowedRows = await db
+      .select({ userId: postAllowedUsers.userId })
+      .from(postAllowedUsers)
+      .where(eq(postAllowedUsers.postId, row.post.id));
+    if (
+      !canViewerAccessPost(
+        row.post,
+        allowedRows.map((r) => r.userId),
+        viewerId
+      )
+    ) {
       return null;
     }
 
@@ -2012,7 +2282,17 @@ export async function getPostBySlugOrIdForViewer(
     }
 
     if (!row) return null;
-    if (!canViewerAccessPost(row.post, viewerId)) {
+    const allowedRows = await db
+      .select({ userId: postAllowedUsers.userId })
+      .from(postAllowedUsers)
+      .where(eq(postAllowedUsers.postId, row.post.id));
+    if (
+      !canViewerAccessPost(
+        row.post,
+        allowedRows.map((r) => r.userId),
+        viewerId
+      )
+    ) {
       return null;
     }
 
@@ -2115,15 +2395,20 @@ export async function getPostPageBundle(
     }
 
     if (!row) return null;
-    if (!canViewerAccessPost(row.post, viewerId, isAdmin)) {
+    const allowedRows = await db
+      .select({ userId: postAllowedUsers.userId })
+      .from(postAllowedUsers)
+      .where(eq(postAllowedUsers.postId, row.post.id));
+    if (
+      !canViewerAccessPost(
+        row.post,
+        allowedRows.map((r) => r.userId),
+        viewerId,
+        isAdmin
+      )
+    ) {
       return null;
     }
-
-    const [authorPosts, relatedPosts, comments] = await Promise.all([
-      listAuthorPublishedPosts(row.post.authorId, row.post.id, 6),
-      listRelatedPosts(row.post.id, row.post.category, 6),
-      listPostComments(row.post.id),
-    ]);
 
     const followersCount = Number(row.followersCount ?? 0);
     const followingCount = Number(row.followingCount ?? 0);
@@ -2139,6 +2424,12 @@ export async function getPostPageBundle(
     );
     const [baseWithPoll] = await attachRepostedAndPollData([mappedBase], viewerId);
     const [basePost] = await attachCourseLessonsToPosts([baseWithPoll]);
+
+    const [authorPosts, relatedPosts, comments] = await Promise.all([
+      listAuthorPublishedPosts(row.post.authorId, row.post.id, 6),
+      listRelatedPosts(row.post.id, basePost.category, 6),
+      listPostComments(row.post.id),
+    ]);
 
     const highlightedContentHtml = basePost.contentHtml
       ? highlightHtmlCodeBlocks(basePost.contentHtml)
@@ -2430,8 +2721,9 @@ export async function getUserFollowConnections(
           authorId: posts.authorId,
           id: posts.id,
           slug: posts.slug,
-          title: posts.title,
+          content: sql<string>`LEFT(${posts.content}, 200)`,
           publishedAt: posts.publishedAt,
+          metaTitle: sql<string>`COALESCE((SELECT pm.meta_value FROM post_metas pm WHERE pm.post_id = ${posts.id} AND pm.meta_key = 'title' LIMIT 1), '')`,
         })
         .from(posts)
         .where(and(inArray(posts.authorId, allIds), eq(posts.status, 'published')))
@@ -2472,9 +2764,10 @@ export async function getUserFollowConnections(
     const latestPostMap = new Map<number, { slug: string; title: string }>();
     for (const p of latestPostsRows) {
       if (!latestPostMap.has(p.authorId)) {
+        const plain = (p.content || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
         latestPostMap.set(p.authorId, {
           slug: p.slug || String(p.id),
-          title: p.title,
+          title: (p.metaTitle || plain || 'Post').slice(0, 120),
         });
       }
     }
@@ -2689,7 +2982,6 @@ export async function togglePostRepost(
         .select({
           id: posts.id,
           authorId: posts.authorId,
-          repostOfId: posts.repostOfId,
           status: posts.status,
         })
         .from(posts)
@@ -2700,14 +2992,18 @@ export async function togglePostRepost(
         throw new Error('POST_NOT_FOUND');
       }
 
-      const rootPostId = clickedPost.repostOfId ?? clickedPost.id;
+      const [repostLink] = await tx
+        .select({ postId: postReposts.postId })
+        .from(postReposts)
+        .where(eq(postReposts.repostPostId, clickedPost.id))
+        .limit(1);
+
+      const rootPostId = repostLink?.postId ?? clickedPost.id;
       const [rootPost] = await tx
         .select({
           id: posts.id,
           authorId: posts.authorId,
-          title: posts.title,
-          excerpt: posts.excerpt,
-          category: posts.category,
+          content: posts.content,
           status: posts.status,
         })
         .from(posts)
@@ -2722,16 +3018,25 @@ export async function togglePostRepost(
         throw new Error('SELF_REPOST');
       }
 
+      const rootMetaRows = await tx
+        .select({ metaKey: postMetas.metaKey, metaValue: postMetas.metaValue })
+        .from(postMetas)
+        .where(eq(postMetas.postId, rootPostId));
+      const rootMetaMap = new Map(rootMetaRows.map((m) => [m.metaKey, m.metaValue]));
+      const rootTitle = rootMetaMap.get('title') || '';
+      const rootExcerpt =
+        rootMetaMap.get('excerpt') ||
+        rootTitle ||
+        (rootPost.content || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+      const rootCategory = rootMetaMap.get('category') || '';
+
       const [existingRepost] = await tx
-        .select({ id: postReposts.id })
+        .select({
+          id: postReposts.id,
+          repostPostId: postReposts.repostPostId,
+        })
         .from(postReposts)
         .where(and(eq(postReposts.postId, rootPostId), eq(postReposts.userId, userId)))
-        .limit(1);
-
-      const [existingRepostPost] = await tx
-        .select({ id: posts.id })
-        .from(posts)
-        .where(and(eq(posts.repostOfId, rootPostId), eq(posts.authorId, userId)))
         .limit(1);
 
       const shouldRemove =
@@ -2739,26 +3044,31 @@ export async function togglePostRepost(
         (options?.comment === undefined && Boolean(existingRepost));
 
       if (shouldRemove) {
+        if (existingRepost?.repostPostId) {
+          await tx.delete(posts).where(eq(posts.id, existingRepost.repostPostId));
+        }
         if (existingRepost) {
           await tx.delete(postReposts).where(eq(postReposts.id, existingRepost.id));
         }
-        await tx
-          .delete(posts)
-          .where(and(eq(posts.repostOfId, rootPostId), eq(posts.authorId, userId)));
 
-        const [updatedPost] = await tx
-          .update(posts)
+        await tx
+          .insert(postCounts)
+          .values({ postId: rootPostId, viewsCount: 0, likesCount: 0, commentsCount: 0, repostsCount: 0 })
+          .onConflictDoNothing();
+
+        const [updatedCounts] = await tx
+          .update(postCounts)
           .set({
-            repostsCount: sql`GREATEST(${posts.repostsCount} - 1, 0)`,
+            repostsCount: sql`GREATEST(${postCounts.repostsCount} - 1, 0)`,
             updatedAt: new Date(),
           })
-          .where(eq(posts.id, rootPostId))
-          .returning({ repostsCount: posts.repostsCount });
+          .where(eq(postCounts.postId, rootPostId))
+          .returning({ repostsCount: postCounts.repostsCount });
 
         invalidatePublicPostCaches();
         return {
           reposted: false,
-          repostsCount: updatedPost?.repostsCount ?? 0,
+          repostsCount: updatedCounts?.repostsCount ?? 0,
           repostPostId: null,
         };
       }
@@ -2768,94 +3078,164 @@ export async function togglePostRepost(
         .slice(0, VALIDATION_LIMITS.REPOST_COMMENT_MAX);
       const commentHtml = escapeCommentHtml(cleanComment);
 
-      if (existingRepost && existingRepostPost) {
-        const [updatedShare] = await tx
+      if (existingRepost && existingRepost.repostPostId) {
+        await tx
           .update(posts)
           .set({
-            subtitle: cleanComment,
             content: commentHtml,
-            excerpt: cleanComment || rootPost.excerpt,
             updatedAt: new Date(),
           })
-          .where(eq(posts.id, existingRepostPost.id))
-          .returning({ id: posts.id });
+          .where(eq(posts.id, existingRepost.repostPostId));
 
-        const [rootRow] = await tx
-          .select({ repostsCount: posts.repostsCount })
-          .from(posts)
-          .where(eq(posts.id, rootPostId))
+        await tx
+          .update(postReposts)
+          .set({ comment: cleanComment })
+          .where(eq(postReposts.id, existingRepost.id));
+
+        await tx
+          .delete(postMetas)
+          .where(
+            and(
+              eq(postMetas.postId, existingRepost.repostPostId),
+              inArray(postMetas.metaKey, ['subtitle', 'excerpt'])
+            )
+          );
+        const nextMetas: Array<{ postId: number; metaKey: string; metaValue: string }> = [];
+        if (cleanComment) {
+          nextMetas.push({
+            postId: existingRepost.repostPostId,
+            metaKey: 'subtitle',
+            metaValue: cleanComment,
+          });
+          nextMetas.push({
+            postId: existingRepost.repostPostId,
+            metaKey: 'excerpt',
+            metaValue: cleanComment,
+          });
+        } else if (rootExcerpt) {
+          nextMetas.push({
+            postId: existingRepost.repostPostId,
+            metaKey: 'excerpt',
+            metaValue: rootExcerpt,
+          });
+        }
+        if (nextMetas.length > 0) {
+          await tx.insert(postMetas).values(nextMetas);
+        }
+
+        const [countRow] = await tx
+          .select({ repostsCount: postCounts.repostsCount })
+          .from(postCounts)
+          .where(eq(postCounts.postId, rootPostId))
           .limit(1);
 
         invalidatePublicPostCaches();
         return {
           reposted: true,
-          repostsCount: rootRow?.repostsCount ?? 1,
-          repostPostId: updatedShare?.id ?? existingRepostPost.id,
+          repostsCount: countRow?.repostsCount ?? 1,
+          repostPostId: existingRepost.repostPostId,
         };
       }
 
-      if (!existingRepost) {
-        await tx.insert(postReposts).values({ postId: rootPostId, userId });
-      }
-
       const shareSlug = await generateUniqueSlug(
-        `${rootPost.title}-share-${userId}-${Date.now().toString(36)}`
+        `${rootTitle || 'repost'}-${userId}`
       );
       const [createdShare] = await tx
         .insert(posts)
         .values({
           authorId: userId,
           slug: shareSlug,
-          title: rootPost.title,
-          subtitle: cleanComment,
-          contentType: 'text',
           content: commentHtml,
-          excerpt: cleanComment || rootPost.excerpt,
-          coverImage: '',
-          category: rootPost.category,
           status: 'published',
+          visibility: 'public',
           type: 'feed',
           templateType: 'text',
-          repostOfId: rootPostId,
-          readingTimeMinutes: 1,
           publishedAt: new Date(),
         })
         .returning({ id: posts.id });
 
+      await tx.insert(postCounts).values({
+        postId: createdShare.id,
+        viewsCount: 0,
+        likesCount: 0,
+        commentsCount: 0,
+        repostsCount: 0,
+      });
+
+      const shareMetaRows: Array<{ postId: number; metaKey: string; metaValue: string }> = [];
+      if (rootTitle) {
+        shareMetaRows.push({ postId: createdShare.id, metaKey: 'title', metaValue: rootTitle });
+      }
+      if (cleanComment) {
+        shareMetaRows.push({ postId: createdShare.id, metaKey: 'subtitle', metaValue: cleanComment });
+        shareMetaRows.push({ postId: createdShare.id, metaKey: 'excerpt', metaValue: cleanComment });
+      } else if (rootExcerpt) {
+        shareMetaRows.push({ postId: createdShare.id, metaKey: 'excerpt', metaValue: rootExcerpt });
+      }
+      if (rootCategory) {
+        shareMetaRows.push({ postId: createdShare.id, metaKey: 'category', metaValue: rootCategory });
+      }
+      if (shareMetaRows.length > 0) {
+        await tx.insert(postMetas).values(shareMetaRows);
+      }
+
+      if (existingRepost) {
+        await tx
+          .update(postReposts)
+          .set({ repostPostId: createdShare.id, comment: cleanComment })
+          .where(eq(postReposts.id, existingRepost.id));
+      } else {
+        await tx.insert(postReposts).values({
+          postId: rootPostId,
+          userId,
+          repostPostId: createdShare.id,
+          comment: cleanComment,
+        });
+      }
+
       let finalCount = 1;
       if (!existingRepost) {
-        const [updatedPost] = await tx
-          .update(posts)
-          .set({
-            repostsCount: sql`${posts.repostsCount} + 1`,
-            updatedAt: new Date(),
+        const [updatedCount] = await tx
+          .insert(postCounts)
+          .values({
+            postId: rootPostId,
+            viewsCount: 0,
+            likesCount: 0,
+            commentsCount: 0,
+            repostsCount: 1,
           })
-          .where(eq(posts.id, rootPostId))
-          .returning({ repostsCount: posts.repostsCount });
-        finalCount = updatedPost?.repostsCount ?? 1;
+          .onConflictDoUpdate({
+            target: postCounts.postId,
+            set: {
+              repostsCount: sql`${postCounts.repostsCount} + 1`,
+              updatedAt: new Date(),
+            },
+          })
+          .returning({ repostsCount: postCounts.repostsCount });
+        finalCount = updatedCount?.repostsCount ?? 1;
 
         await tx.insert(notifications).values({
           recipientId: rootPost.authorId,
           actorId: userId,
           type: 'repost',
           postId: rootPostId,
-          excerpt: (cleanComment || rootPost.title).slice(0, 160),
+          excerpt: (cleanComment || rootTitle || rootExcerpt).slice(0, 160),
           read: false,
         });
       } else {
-        const [rootRow] = await tx
-          .select({ repostsCount: posts.repostsCount })
-          .from(posts)
-          .where(eq(posts.id, rootPostId))
+        const [countRow] = await tx
+          .select({ repostsCount: postCounts.repostsCount })
+          .from(postCounts)
+          .where(eq(postCounts.postId, rootPostId))
           .limit(1);
-        finalCount = rootRow?.repostsCount ?? 1;
+        finalCount = countRow?.repostsCount ?? 1;
       }
 
       invalidatePublicPostCaches();
       return {
         reposted: true,
         repostsCount: finalCount,
-        repostPostId: createdShare?.id ?? null,
+        repostPostId: createdShare.id,
       };
     });
   } catch (error) {
@@ -3021,11 +3401,18 @@ export async function generateUniqueSlug(
   titleOrSlug: string,
   excludePostId?: number
 ): Promise<string> {
-  const base = slugifyTitle(titleOrSlug);
-  let candidate = base;
-  let suffix = 2;
+  const rawBase = slugifyTitle(titleOrSlug)
+    .slice(0, 22)
+    .replace(/-+$/g, '');
+  const prefix = rawBase && rawBase !== 'essay' ? `${rawBase}-` : 'post-';
+  const randLen = Math.max(12, 36 - prefix.length);
 
-  while (suffix < 200) {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const hex = crypto
+      .randomBytes(Math.ceil(randLen / 2))
+      .toString('hex')
+      .slice(0, randLen);
+    const candidate = `${prefix}${hex}`.slice(0, 42);
     const conditions = [eq(posts.slug, candidate)];
     if (excludePostId) {
       conditions.push(ne(posts.id, excludePostId));
@@ -3038,11 +3425,10 @@ export async function generateUniqueSlug(
     if (!existing) {
       return candidate;
     }
-    candidate = `${base}-${suffix}`;
-    suffix += 1;
   }
 
-  return `${base}-${Date.now()}`;
+  const fallbackHex = crypto.randomBytes(18).toString('hex').slice(0, 32);
+  return `post-${fallbackHex}`.slice(0, 42);
 }
 
 export async function createBlogPost(input: {
@@ -3065,22 +3451,13 @@ export async function createBlogPost(input: {
   templateType?: PostTemplateType;
   templateData?: PostTemplateData;
   courseLessons?: CourseLessonItem[];
-  readingTimeMinutes: number;
 }) {
   try {
     await ensureUserExtendedColumns();
     const templateType = normalizeTemplateType(input.templateType);
     const postType = normalizePostType(input.type, templateType);
-    const isInlinePost =
-      !input.title.trim() &&
-      (postType === 'feed' ||
-        postType === 'product' ||
-        templateType === 'post' ||
-        templateType === 'text');
     const slug = await generateUniqueSlug(
-      isInlinePost
-        ? crypto.randomBytes(5).toString('hex')
-        : input.title.trim() || input.templateType || 'post'
+      input.title.trim() || input.templateType || 'post'
     );
     const templateData = sanitizeTemplateData(templateType, input.templateData ?? {});
     const visibility = normalizeVisibility(input.visibility);
@@ -3099,6 +3476,8 @@ export async function createBlogPost(input: {
           )
         ).slice(0, 20)
       : [];
+    const contentType: 'text' | 'markdown' =
+      input.contentType === 'markdown' ? 'markdown' : 'text';
 
     const created = await db.transaction(async (tx) => {
       const [inserted] = await tx
@@ -3106,25 +3485,33 @@ export async function createBlogPost(input: {
         .values({
           authorId: input.authorId,
           slug,
-          title: input.title,
-          subtitle: input.subtitle,
-          contentType: input.contentType === 'markdown' ? 'markdown' : 'text',
           content: input.content ?? input.contentHtml,
-          excerpt: input.excerpt,
-          coverImage: input.coverImage,
-          category: input.category,
           status: input.status,
           visibility,
-          allowedUserIds,
           scheduledAt,
           type: postType,
           templateType,
-          readingTimeMinutes: input.readingTimeMinutes,
           publishedAt: scheduledAt ?? new Date(),
         })
         .returning();
 
-      await syncNormalizedPostData(tx, inserted.id, input.tags, templateData, mentions);
+      await tx.insert(postCounts).values({
+        postId: inserted.id,
+        viewsCount: 0,
+        likesCount: 0,
+        commentsCount: 0,
+        repostsCount: 0,
+      });
+
+      await syncNormalizedPostData(tx, inserted.id, input.tags, templateData, mentions, {
+        title: input.title,
+        subtitle: input.subtitle,
+        excerpt: input.excerpt,
+        coverImage: input.coverImage,
+        category: input.category,
+        contentType,
+        allowedUserIds,
+      });
 
       if (
         templateType === 'course' &&
@@ -3202,7 +3589,6 @@ export async function updateBlogPost(
     templateType?: PostTemplateType;
     templateData?: PostTemplateData;
     courseLessons?: CourseLessonItem[];
-    readingTimeMinutes: number;
   },
   isAdmin = false
 ) {
@@ -3221,12 +3607,11 @@ export async function updateBlogPost(
     if (!existing) return null;
 
     const nextSlug =
-      existing.slug && existing.slug.trim()
+      existing.slug && existing.slug.trim().length >= 32
         ? existing.slug
-        : await generateUniqueSlug(
-            input.title.trim() || crypto.randomBytes(5).toString('hex'),
-            postId
-          );
+        : existing.slug && existing.slug.trim()
+          ? existing.slug
+          : await generateUniqueSlug(input.title.trim() || 'post', postId);
 
     const templateType =
       input.templateType !== undefined
@@ -3246,11 +3631,18 @@ export async function updateBlogPost(
       input.visibility !== undefined
         ? normalizeVisibility(input.visibility)
         : normalizeVisibility(existing.visibility);
+    const existingAllowedRows =
+      visibility === 'specific' && input.allowedUserIds === undefined
+        ? await db
+            .select({ userId: postAllowedUsers.userId })
+            .from(postAllowedUsers)
+            .where(eq(postAllowedUsers.postId, postId))
+        : [];
     const allowedUserIds =
       visibility === 'specific'
         ? input.allowedUserIds !== undefined
           ? normalizeAllowedUserIds(input.allowedUserIds)
-          : existing.allowedUserIds
+          : existingAllowedRows.map((r) => r.userId)
         : [];
     const scheduledAt =
       input.scheduledAt !== undefined ? input.scheduledAt : existing.scheduledAt;
@@ -3264,28 +3656,40 @@ export async function updateBlogPost(
             )
           ).slice(0, 20)
         : undefined;
+    const existingContentTypeMeta =
+      input.contentType === undefined
+        ? (
+            await db
+              .select({ metaValue: postMetas.metaValue })
+              .from(postMetas)
+              .where(
+                and(eq(postMetas.postId, postId), eq(postMetas.metaKey, 'content_type'))
+              )
+              .limit(1)
+          )[0]?.metaValue
+        : undefined;
+    const contentType: 'text' | 'markdown' =
+      input.contentType !== undefined
+        ? input.contentType === 'markdown'
+          ? 'markdown'
+          : 'text'
+        : existingContentTypeMeta === 'markdown'
+          ? 'markdown'
+          : 'text';
 
     const updated = await db.transaction(async (tx) => {
       const [row] = await tx
         .update(posts)
         .set({
           slug: nextSlug,
-          title: input.title,
-          subtitle: input.subtitle,
-          ...(input.contentType !== undefined ? { contentType: input.contentType } : {}),
           ...(input.content !== undefined
             ? { content: input.content }
             : { content: input.contentHtml }),
-          excerpt: input.excerpt,
-          coverImage: input.coverImage,
-          category: input.category,
           status: input.status,
           visibility,
-          allowedUserIds,
           scheduledAt,
           type: postType,
           templateType,
-          readingTimeMinutes: input.readingTimeMinutes,
           publishedAt:
             existing.status === 'draft' && input.status === 'published'
               ? scheduledAt ?? new Date()
@@ -3305,7 +3709,15 @@ export async function updateBlogPost(
                   .from(postMentions)
                   .where(eq(postMentions.postId, row.id))
               ).map((m) => m.username);
-        await syncNormalizedPostData(tx, row.id, input.tags, templateData, nextMentions);
+        await syncNormalizedPostData(tx, row.id, input.tags, templateData, nextMentions, {
+          title: input.title,
+          subtitle: input.subtitle,
+          excerpt: input.excerpt,
+          coverImage: input.coverImage,
+          category: input.category,
+          contentType,
+          allowedUserIds,
+        });
       }
 
       if (row && templateType === 'course' && Array.isArray(input.courseLessons)) {
@@ -3372,7 +3784,6 @@ export async function deleteBlogPost(
       .select({
         id: posts.id,
         authorId: posts.authorId,
-        repostOfId: posts.repostOfId,
       })
       .from(posts)
       .where(whereOwner)
@@ -3380,28 +3791,27 @@ export async function deleteBlogPost(
 
     if (!existing) return false;
 
+    const [repostLink] = await db
+      .select({ id: postReposts.id, postId: postReposts.postId })
+      .from(postReposts)
+      .where(eq(postReposts.repostPostId, postId))
+      .limit(1);
+
     const deleted = await db
       .delete(posts)
       .where(whereOwner)
       .returning({ id: posts.id });
 
     if (deleted.length > 0) {
-      if (existing.repostOfId) {
+      if (repostLink) {
+        await db.delete(postReposts).where(eq(postReposts.id, repostLink.id));
         await db
-          .delete(postReposts)
-          .where(
-            and(
-              eq(postReposts.postId, existing.repostOfId),
-              eq(postReposts.userId, existing.authorId)
-            )
-          );
-        await db
-          .update(posts)
+          .update(postCounts)
           .set({
-            repostsCount: sql`GREATEST(${posts.repostsCount} - 1, 0)`,
+            repostsCount: sql`GREATEST(${postCounts.repostsCount} - 1, 0)`,
             updatedAt: new Date(),
           })
-          .where(eq(posts.id, existing.repostOfId));
+          .where(eq(postCounts.postId, repostLink.postId));
       }
       invalidatePublicPostCaches();
     }
@@ -3434,9 +3844,21 @@ export async function recordPostView(
       });
 
       await tx
-        .update(posts)
-        .set({ viewsCount: sql`${posts.viewsCount} + 1` })
-        .where(eq(posts.id, postId));
+        .insert(postCounts)
+        .values({
+          postId,
+          viewsCount: 1,
+          likesCount: 0,
+          commentsCount: 0,
+          repostsCount: 0,
+        })
+        .onConflictDoUpdate({
+          target: postCounts.postId,
+          set: {
+            viewsCount: sql`${postCounts.viewsCount} + 1`,
+            updatedAt: new Date(),
+          },
+        });
 
       await tx
         .insert(dailyPostStats)
@@ -3463,7 +3885,7 @@ export async function togglePostLike(
     const dateKey = getTodayDateKey();
     return await db.transaction(async (tx) => {
       const [post] = await tx
-        .select()
+        .select({ id: posts.id, authorId: posts.authorId, content: posts.content, status: posts.status })
         .from(posts)
         .where(and(eq(posts.id, postId), eq(posts.status, 'published')))
         .limit(1);
@@ -3480,28 +3902,34 @@ export async function togglePostLike(
 
       if (existingLike) {
         await tx.delete(postLikes).where(eq(postLikes.id, existingLike.id));
-        const [updatedPost] = await tx
-          .update(posts)
-          .set({
-            likesCount: sql`GREATEST(${posts.likesCount} - 1, 0)`,
-            updatedAt: new Date(),
+        const [updatedCounts] = await tx
+          .insert(postCounts)
+          .values({ postId, viewsCount: 0, likesCount: 0, commentsCount: 0, repostsCount: 0 })
+          .onConflictDoUpdate({
+            target: postCounts.postId,
+            set: {
+              likesCount: sql`GREATEST(${postCounts.likesCount} - 1, 0)`,
+              updatedAt: new Date(),
+            },
           })
-          .where(eq(posts.id, postId))
-          .returning({ likesCount: posts.likesCount });
+          .returning({ likesCount: postCounts.likesCount });
 
         invalidatePublicPostCaches();
-        return { liked: false, likesCount: updatedPost.likesCount };
+        return { liked: false, likesCount: updatedCounts?.likesCount ?? 0 };
       }
 
       await tx.insert(postLikes).values({ postId, userId });
-      const [updatedPost] = await tx
-        .update(posts)
-        .set({
-          likesCount: sql`${posts.likesCount} + 1`,
-          updatedAt: new Date(),
+      const [updatedCounts] = await tx
+        .insert(postCounts)
+        .values({ postId, viewsCount: 0, likesCount: 1, commentsCount: 0, repostsCount: 0 })
+        .onConflictDoUpdate({
+          target: postCounts.postId,
+          set: {
+            likesCount: sql`${postCounts.likesCount} + 1`,
+            updatedAt: new Date(),
+          },
         })
-        .where(eq(posts.id, postId))
-        .returning({ likesCount: posts.likesCount });
+        .returning({ likesCount: postCounts.likesCount });
 
       await tx
         .insert(dailyPostStats)
@@ -3515,18 +3943,24 @@ export async function togglePostLike(
         });
 
       if (post.authorId !== userId) {
+        const [titleMeta] = await tx
+          .select({ metaValue: postMetas.metaValue })
+          .from(postMetas)
+          .where(and(eq(postMetas.postId, postId), eq(postMetas.metaKey, 'title')))
+          .limit(1);
+        const plain = (post.content || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
         await tx.insert(notifications).values({
           recipientId: post.authorId,
           actorId: userId,
           type: 'like',
           postId,
-          excerpt: post.title.slice(0, 160),
+          excerpt: (titleMeta?.metaValue || plain).slice(0, 160),
           read: false,
         });
       }
 
       invalidatePublicPostCaches();
-      return { liked: true, likesCount: updatedPost.likesCount };
+      return { liked: true, likesCount: updatedCounts?.likesCount ?? 1 };
     });
   } catch (error) {
     console.error('Database query failed (togglePostLike):', error);
@@ -3562,6 +3996,13 @@ export async function listPostComments(postId: number): Promise<PostComment[]> {
       authorPhoto: row.author.photoUrl,
       authorFollowersCount: Number(row.authorFollowersCount ?? 0),
       body: row.comment.body,
+      mediaUrl: row.comment.mediaUrl || '',
+      mediaType:
+        row.comment.mediaType === 'gif'
+          ? 'gif'
+          : row.comment.mediaType === 'image'
+            ? 'image'
+            : '',
       createdAt: row.comment.createdAt.toISOString(),
       updatedAt: row.comment.updatedAt.toISOString(),
     }));
@@ -3575,15 +4016,23 @@ export async function createPostComment(
   postId: number,
   userId: number,
   body: string,
-  parentId?: number | null
+  parentId?: number | null,
+  media?: { url?: string; type?: 'image' | 'gif' | '' }
 ): Promise<PostComment> {
   try {
     await ensureUserExtendedColumns();
     const dateKey = getTodayDateKey();
     const cleanBody = body.trim().slice(0, 2000);
+    const cleanMediaUrl = (media?.url || '').trim().slice(0, 4096);
+    const cleanMediaType: 'image' | 'gif' | '' =
+      cleanMediaUrl && media?.type === 'gif'
+        ? 'gif'
+        : cleanMediaUrl
+          ? 'image'
+          : '';
     return await db.transaction(async (tx) => {
       const [post] = await tx
-        .select()
+        .select({ id: posts.id, authorId: posts.authorId, status: posts.status })
         .from(posts)
         .where(and(eq(posts.id, postId), eq(posts.status, 'published')))
         .limit(1);
@@ -3612,16 +4061,21 @@ export async function createPostComment(
           authorId: userId,
           parentId: validParent ? validParent.id : null,
           body: cleanBody,
+          mediaUrl: cleanMediaUrl,
+          mediaType: cleanMediaType,
         })
         .returning();
 
       await tx
-        .update(posts)
-        .set({
-          commentsCount: sql`${posts.commentsCount} + 1`,
-          updatedAt: new Date(),
-        })
-        .where(eq(posts.id, postId));
+        .insert(postCounts)
+        .values({ postId, viewsCount: 0, likesCount: 0, commentsCount: 1, repostsCount: 0 })
+        .onConflictDoUpdate({
+          target: postCounts.postId,
+          set: {
+            commentsCount: sql`${postCounts.commentsCount} + 1`,
+            updatedAt: new Date(),
+          },
+        });
 
       await tx
         .insert(dailyPostStats)
@@ -3634,6 +4088,8 @@ export async function createPostComment(
           },
         });
 
+      const notifExcerpt =
+        cleanBody || (cleanMediaType === 'gif' ? '[Sent a GIF]' : cleanMediaUrl ? '[Sent an image]' : '');
       const notifiedRecipientIds = new Set<number>();
       if (validParent && validParent.authorId !== userId) {
         notifiedRecipientIds.add(validParent.authorId);
@@ -3642,7 +4098,7 @@ export async function createPostComment(
           actorId: userId,
           type: 'comment',
           postId,
-          excerpt: cleanBody.slice(0, 160),
+          excerpt: notifExcerpt.slice(0, 160),
           read: false,
         });
       }
@@ -3653,7 +4109,7 @@ export async function createPostComment(
           actorId: userId,
           type: 'comment',
           postId,
-          excerpt: cleanBody.slice(0, 160),
+          excerpt: notifExcerpt.slice(0, 160),
           read: false,
         });
       }
@@ -3680,6 +4136,13 @@ export async function createPostComment(
         authorPhoto: author?.photoUrl || '',
         authorFollowersCount: Number(followerRow?.count ?? 0),
         body: inserted.body,
+        mediaUrl: inserted.mediaUrl || '',
+        mediaType:
+          inserted.mediaType === 'gif'
+            ? 'gif'
+            : inserted.mediaType === 'image'
+              ? 'image'
+              : '',
         createdAt: inserted.createdAt.toISOString(),
         updatedAt: inserted.updatedAt.toISOString(),
       };
@@ -3718,7 +4181,6 @@ export async function removePostComment(
         return false;
       }
 
-      // Collect target comment and all nested child replies so no orphaned replies remain
       const allPostComments = await tx
         .select({ id: postComments.id, parentId: postComments.parentId })
         .from(postComments)
@@ -3745,12 +4207,21 @@ export async function removePostComment(
         .from(postComments)
         .where(eq(postComments.postId, postId));
       await tx
-        .update(posts)
-        .set({
+        .insert(postCounts)
+        .values({
+          postId,
+          viewsCount: 0,
+          likesCount: 0,
           commentsCount: Number(remaining?.count ?? 0),
-          updatedAt: new Date(),
+          repostsCount: 0,
         })
-        .where(eq(posts.id, postId));
+        .onConflictDoUpdate({
+          target: postCounts.postId,
+          set: {
+            commentsCount: Number(remaining?.count ?? 0),
+            updatedAt: new Date(),
+          },
+        });
       invalidatePublicPostCaches();
       return true;
     });
@@ -3847,28 +4318,75 @@ export async function getAuthorAnalyticsSummary(
   }
 }
 
-export async function listUserNotifications(userId: number): Promise<UserNotification[]> {
+export async function listUserNotifications(
+  userId: number,
+  options?: { limit?: number; offset?: number }
+): Promise<{
+  notifications: UserNotification[];
+  total: number;
+  unreadCount: number;
+  hasMore: boolean;
+}> {
   try {
-    const rows = await db
-      .select({
-        notification: notifications,
-        actor: {
-          displayName: users.displayName,
-          photoUrl: users.photoUrl,
-        },
-        post: {
-          title: posts.title,
-          slug: posts.slug,
-        },
-      })
-      .from(notifications)
-      .innerJoin(users, eq(notifications.actorId, users.id))
-      .leftJoin(posts, eq(notifications.postId, posts.id))
-      .where(eq(notifications.recipientId, userId))
-      .orderBy(desc(notifications.createdAt))
-      .limit(50);
+    await ensureUserExtendedColumns();
+    const safeLimit = Math.min(Math.max(Number(options?.limit ?? 20), 1), 60);
+    const safeOffset = Math.max(Number(options?.offset ?? 0), 0);
 
-    return rows.map((row) => {
+    const [rows, totalRows, unreadRows] = await Promise.all([
+      db
+        .select({
+          notification: notifications,
+          actor: {
+            username: users.username,
+            displayName: users.displayName,
+            photoUrl: users.photoUrl,
+          },
+          post: {
+            id: posts.id,
+            slug: posts.slug,
+            type: posts.type,
+            content: posts.content,
+          },
+        })
+        .from(notifications)
+        .innerJoin(users, eq(notifications.actorId, users.id))
+        .leftJoin(posts, eq(notifications.postId, posts.id))
+        .where(eq(notifications.recipientId, userId))
+        .orderBy(desc(notifications.createdAt), desc(notifications.id))
+        .limit(safeLimit)
+        .offset(safeOffset),
+      db
+        .select({ count: sql<number>`count(*)` })
+        .from(notifications)
+        .where(eq(notifications.recipientId, userId)),
+      db
+        .select({ count: sql<number>`count(*)` })
+        .from(notifications)
+        .where(and(eq(notifications.recipientId, userId), eq(notifications.read, false))),
+    ]);
+
+    const postIds = Array.from(
+      new Set(rows.map((r) => r.notification.postId).filter((id): id is number => Boolean(id)))
+    );
+    const titleMap = new Map<number, string>();
+    if (postIds.length > 0) {
+      const metaRows = await db
+        .select({ postId: postMetas.postId, metaValue: postMetas.metaValue })
+        .from(postMetas)
+        .where(
+          and(inArray(postMetas.postId, postIds), eq(postMetas.metaKey, 'title'))
+        );
+      for (const m of metaRows) {
+        if (m.metaValue.trim()) {
+          titleMap.set(m.postId, m.metaValue.trim());
+        }
+      }
+    }
+
+    const total = Number(totalRows[0]?.count ?? 0);
+    const unreadCount = Number(unreadRows[0]?.count ?? 0);
+
+    const formatted: UserNotification[] = rows.map((row) => {
       const rawType = row.notification.type;
       const type: UserNotification['type'] =
         rawType === 'comment'
@@ -3879,23 +4397,38 @@ export async function listUserNotifications(userId: number): Promise<UserNotific
               ? 'repost'
               : 'like';
 
+      const postId = row.notification.postId ?? null;
+      const metaTitle = postId ? titleMap.get(postId) ?? '' : '';
+      const fallbackTitle = row.post?.content
+        ? stripHtmlToText(row.post.content).slice(0, 90)
+        : '';
+
       return {
         id: row.notification.id,
         recipientId: row.notification.recipientId,
         actorId: row.notification.actorId,
+        actorUsername: row.actor.username || '',
         actorName: row.actor.displayName,
         actorPhoto: row.actor.photoUrl,
         type,
-        postId: row.notification.postId ?? null,
+        postId,
         postSlug:
           row.post?.slug ||
-          (row.notification.postId ? String(row.notification.postId) : undefined),
-        postTitle: row.post?.title ?? '',
+          (postId ? String(postId) : undefined),
+        postType: row.post?.type ? normalizePostType(row.post.type) : undefined,
+        postTitle: metaTitle || fallbackTitle,
         excerpt: row.notification.excerpt,
         read: row.notification.read,
         createdAt: row.notification.createdAt.toISOString(),
       };
     });
+
+    return {
+      notifications: formatted,
+      total,
+      unreadCount,
+      hasMore: safeOffset + formatted.length < total,
+    };
   } catch (error) {
     console.error('Database query failed (listUserNotifications):', error);
     throw new Error('Unable to load notifications.', { cause: error });
@@ -3962,15 +4495,16 @@ export async function listTrendingPosts(limitCount = 6): Promise<BlogPost[]> {
       .select({ post: sidebarPostSelection, author: sidebarAuthorSelection })
       .from(posts)
       .innerJoin(users, eq(posts.authorId, users.id))
+      .leftJoin(postCounts, eq(posts.id, postCounts.postId))
       .where(eq(posts.status, 'published'))
       .orderBy(
         desc(
-          sql`(${posts.likesCount} * 4 + ${posts.commentsCount} * 6 + ${posts.viewsCount})`
+          sql`(COALESCE(${postCounts.likesCount}, 0) * 4 + COALESCE(${postCounts.commentsCount}, 0) * 6 + COALESCE(${postCounts.viewsCount}, 0))`
         )
       )
       .limit(limitCount);
 
-    const mapped = rows.map((row) => mapPostRow(row));
+    const mapped = await attachNormalizedPostData(rows.map((row) => mapPostRow(row)));
     global._trendingPostsCache = {
       expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
       limit: limitCount,
@@ -4000,8 +4534,8 @@ export async function listTrendingWriters(
         emailVerified: users.emailVerified,
         followersCount: sql<number>`(SELECT count(*) FROM user_follows uf WHERE uf.following_id = ${users.id})`,
         postsCount: sql<number>`(SELECT count(*) FROM posts p WHERE p.author_id = ${users.id} AND p.status = 'published')`,
-        totalViews: sql<number>`COALESCE((SELECT SUM(p.views_count) FROM posts p WHERE p.author_id = ${users.id} AND p.status = 'published'), 0)`,
-        totalLikes: sql<number>`COALESCE((SELECT SUM(p.likes_count) FROM posts p WHERE p.author_id = ${users.id} AND p.status = 'published'), 0)`,
+        totalViews: sql<number>`COALESCE((SELECT SUM(pc.views_count) FROM posts p JOIN post_counts pc ON pc.post_id = p.id WHERE p.author_id = ${users.id} AND p.status = 'published'), 0)`,
+        totalLikes: sql<number>`COALESCE((SELECT SUM(pc.likes_count) FROM posts p JOIN post_counts pc ON pc.post_id = p.id WHERE p.author_id = ${users.id} AND p.status = 'published'), 0)`,
       })
       .from(users)
       .where(
@@ -4013,8 +4547,8 @@ export async function listTrendingWriters(
         desc(
           sql`(
             (SELECT count(*) FROM user_follows uf WHERE uf.following_id = ${users.id}) * 15 +
-            COALESCE((SELECT SUM(p.likes_count) FROM posts p WHERE p.author_id = ${users.id} AND p.status = 'published'), 0) * 3 +
-            COALESCE((SELECT SUM(p.views_count) FROM posts p WHERE p.author_id = ${users.id} AND p.status = 'published'), 0) * 0.2 +
+            COALESCE((SELECT SUM(pc.likes_count) FROM posts p JOIN post_counts pc ON pc.post_id = p.id WHERE p.author_id = ${users.id} AND p.status = 'published'), 0) * 3 +
+            COALESCE((SELECT SUM(pc.views_count) FROM posts p JOIN post_counts pc ON pc.post_id = p.id WHERE p.author_id = ${users.id} AND p.status = 'published'), 0) * 0.2 +
             (SELECT count(*) FROM posts p WHERE p.author_id = ${users.id} AND p.status = 'published') * 8
           )`
         )
@@ -4140,21 +4674,38 @@ export async function seedStarterPostsForAuthor(authorId: number): Promise<numbe
           .values({
             authorId,
             slug,
-            title: item.title,
-            subtitle: item.subtitle,
-            contentType: 'text',
+            type: 'article',
             content: item.contentHtml,
-            excerpt: item.subtitle,
-            coverImage: resolveAssetToR2Url(item.coverImage, r2BaseUrl),
-            category: item.category,
             status: 'published',
-            readingTimeMinutes: item.readingTimeMinutes,
-            viewsCount: views,
-            likesCount: likes,
-            commentsCount: comments,
+            visibility: 'public',
+            templateType: 'article',
             publishedAt: pubDate,
           })
           .returning();
+
+        await tx
+          .insert(postCounts)
+          .values({
+            postId: inserted.id,
+            viewsCount: views,
+            likesCount: likes,
+            commentsCount: comments,
+            repostsCount: 0,
+          })
+          .onConflictDoNothing();
+
+        const resolvedCover = resolveAssetToR2Url(item.coverImage, r2BaseUrl);
+        const metaEntries = [
+          { postId: inserted.id, metaKey: 'title', metaValue: item.title },
+          { postId: inserted.id, metaKey: 'subtitle', metaValue: item.subtitle },
+          { postId: inserted.id, metaKey: 'excerpt', metaValue: item.subtitle },
+          { postId: inserted.id, metaKey: 'category', metaValue: item.category },
+          { postId: inserted.id, metaKey: 'contentType', metaValue: 'text' },
+          ...(resolvedCover
+            ? [{ postId: inserted.id, metaKey: 'coverImage', metaValue: resolvedCover }]
+            : []),
+        ];
+        await tx.insert(postMetas).values(metaEntries).onConflictDoNothing();
 
         if (item.tags.length > 0) {
           await tx
@@ -4401,6 +4952,18 @@ export async function listAdminReports(limitCount = 100): Promise<AdminReportRow
       userIds.add(p.authorId);
     }
 
+    const allPostIds = Array.from(postIds);
+    const titleRows =
+      allPostIds.length > 0
+        ? await db
+            .select({ postId: postMetas.postId, metaValue: postMetas.metaValue })
+            .from(postMetas)
+            .where(
+              and(inArray(postMetas.postId, allPostIds), eq(postMetas.metaKey, 'title'))
+            )
+        : [];
+    const postTitleMap = new Map(titleRows.map((m) => [m.postId, m.metaValue]));
+
     const userRows =
       userIds.size > 0
         ? await db
@@ -4430,6 +4993,12 @@ export async function listAdminReports(limitCount = 100): Promise<AdminReportRow
       const normalizedStatus: AdminReportRow['status'] =
         r.status === 'resolved' || r.status === 'dismissed' ? r.status : 'open';
 
+      const fallbackTitle = post?.content ? stripHtmlToText(post.content).slice(0, 80) : '';
+      const resolvedPostTitle =
+        (effectivePostId ? postTitleMap.get(effectivePostId) : '') ||
+        fallbackTitle ||
+        (effectivePostId ? `Post #${effectivePostId}` : 'Removed post');
+
       return {
         id: r.id,
         reporterId: r.reporterId,
@@ -4438,7 +5007,7 @@ export async function listAdminReports(limitCount = 100): Promise<AdminReportRow
         targetType: r.targetType === 'comment' ? 'comment' : 'post',
         postId: effectivePostId,
         postSlug: post?.slug || (effectivePostId ? String(effectivePostId) : ''),
-        postTitle: post?.title ?? (effectivePostId ? `Post #${effectivePostId}` : 'Removed post'),
+        postTitle: resolvedPostTitle,
         postStatus: post ? (post.status === 'draft' ? 'draft' : 'published') : null,
         commentId: r.commentId ?? null,
         commentBody: comment?.body ?? '',
@@ -4478,7 +5047,7 @@ export async function listAdminRecentActivity(
       new Set(rawNotifs.map((n) => n.postId).filter((id): id is number => Boolean(id)))
     );
 
-    const [userRows, postRows] = await Promise.all([
+    const [userRows, postRows, postTitleRows] = await Promise.all([
       userIds.length > 0
         ? db
             .select({
@@ -4491,14 +5060,21 @@ export async function listAdminRecentActivity(
         : Promise.resolve([]),
       postIds.length > 0
         ? db
-            .select({ id: posts.id, slug: posts.slug, title: posts.title })
+            .select({ id: posts.id, slug: posts.slug, content: posts.content })
             .from(posts)
             .where(inArray(posts.id, postIds))
+        : Promise.resolve([]),
+      postIds.length > 0
+        ? db
+            .select({ postId: postMetas.postId, metaValue: postMetas.metaValue })
+            .from(postMetas)
+            .where(and(inArray(postMetas.postId, postIds), eq(postMetas.metaKey, 'title')))
         : Promise.resolve([]),
     ]);
 
     const userMap = new Map(userRows.map((u) => [u.id, u]));
     const postMap = new Map(postRows.map((p) => [p.id, p]));
+    const titleMap = new Map(postTitleRows.map((m) => [m.postId, m.metaValue]));
 
     return rawNotifs.map((n) => {
       const actor = userMap.get(n.actorId);
@@ -4512,6 +5088,9 @@ export async function listAdminRecentActivity(
             : n.type === 'repost'
               ? 'repost'
               : 'like';
+      const resolvedTitle =
+        (n.postId ? titleMap.get(n.postId) : '') ||
+        (post?.content ? stripHtmlToText(post.content).slice(0, 80) : '');
       return {
         id: n.id,
         type,
@@ -4520,7 +5099,7 @@ export async function listAdminRecentActivity(
         recipientName: recipient?.displayName ?? 'Member',
         postId: n.postId ?? null,
         postSlug: post?.slug || (n.postId ? String(n.postId) : ''),
-        postTitle: post?.title ?? '',
+        postTitle: resolvedTitle,
         excerpt: n.excerpt,
         createdAt: n.createdAt.toISOString(),
       };
@@ -4722,22 +5301,21 @@ export async function getAdminDashboardBundle(days = 14): Promise<AdminDashboard
       .select({
         id: posts.id,
         slug: posts.slug,
-        title: posts.title,
-        category: posts.category,
+        content: posts.content,
         status: posts.status,
         authorId: posts.authorId,
         authorName: users.displayName,
         authorEmail: users.email,
-        readingTimeMinutes: posts.readingTimeMinutes,
-        viewsCount: posts.viewsCount,
-        likesCount: posts.likesCount,
-        commentsCount: posts.commentsCount,
+        viewsCount: sql<number>`COALESCE(${postCounts.viewsCount}, 0)`,
+        likesCount: sql<number>`COALESCE(${postCounts.likesCount}, 0)`,
+        commentsCount: sql<number>`COALESCE(${postCounts.commentsCount}, 0)`,
         publishedAt: posts.publishedAt,
         createdAt: posts.createdAt,
         updatedAt: posts.updatedAt,
       })
       .from(posts)
       .innerJoin(users, eq(posts.authorId, users.id))
+      .leftJoin(postCounts, eq(posts.id, postCounts.postId))
       .orderBy(desc(posts.createdAt)),
     db
       .select({
@@ -4745,7 +5323,7 @@ export async function getAdminDashboardBundle(days = 14): Promise<AdminDashboard
         postId: postComments.postId,
         parentId: postComments.parentId,
         postSlug: posts.slug,
-        postTitle: posts.title,
+        postContent: posts.content,
         authorId: postComments.authorId,
         authorName: users.displayName,
         authorEmail: users.email,
@@ -4777,6 +5355,39 @@ export async function getAdminDashboardBundle(days = 14): Promise<AdminDashboard
     listSignupAlertLogs(40),
   ]);
 
+  const allBundlePostIds = Array.from(
+    new Set([
+      ...postRows.map((p) => p.id),
+      ...commentRows.map((c) => c.postId),
+    ])
+  );
+  const metaRows =
+    allBundlePostIds.length > 0
+      ? await db
+          .select({
+            postId: postMetas.postId,
+            metaKey: postMetas.metaKey,
+            metaValue: postMetas.metaValue,
+          })
+          .from(postMetas)
+          .where(
+            and(
+              inArray(postMetas.postId, allBundlePostIds),
+              inArray(postMetas.metaKey, ['title', 'category'])
+            )
+          )
+      : [];
+
+  const titleByPost = new Map<number, string>();
+  const categoryByPost = new Map<number, string>();
+  for (const m of metaRows) {
+    if (m.metaKey === 'title' && m.metaValue.trim()) {
+      titleByPost.set(m.postId, m.metaValue.trim());
+    } else if (m.metaKey === 'category' && m.metaValue.trim()) {
+      categoryByPost.set(m.postId, m.metaValue.trim());
+    }
+  }
+
   const userPostStats = new Map<
     number,
     { postsCount: number; publishedCount: number; totalViews: number; totalLikes: number }
@@ -4790,14 +5401,18 @@ export async function getAdminDashboardBundle(days = 14): Promise<AdminDashboard
   let totalComments = 0;
 
   const formattedPosts: AdminPostRow[] = postRows.map((p) => {
-    const normalizedCat = normalizeCategory(p.category);
+    const normalizedCat = normalizeCategory(categoryByPost.get(p.id) || 'General');
     const status: 'draft' | 'published' = p.status === 'draft' ? 'draft' : 'published';
     if (status === 'published') publishedPosts += 1;
     else draftPosts += 1;
 
-    totalViews += p.viewsCount;
-    totalLikes += p.likesCount;
-    totalComments += p.commentsCount;
+    const viewsCount = Number(p.viewsCount ?? 0);
+    const likesCount = Number(p.likesCount ?? 0);
+    const commentsCount = Number(p.commentsCount ?? 0);
+
+    totalViews += viewsCount;
+    totalLikes += likesCount;
+    totalComments += commentsCount;
 
     const uStat = userPostStats.get(p.authorId) ?? {
       postsCount: 0,
@@ -4807,8 +5422,8 @@ export async function getAdminDashboardBundle(days = 14): Promise<AdminDashboard
     };
     uStat.postsCount += 1;
     if (status === 'published') uStat.publishedCount += 1;
-    uStat.totalViews += p.viewsCount;
-    uStat.totalLikes += p.likesCount;
+    uStat.totalViews += viewsCount;
+    uStat.totalLikes += likesCount;
     userPostStats.set(p.authorId, uStat);
 
     const catStat = catMap.get(normalizedCat) ?? {
@@ -4819,24 +5434,26 @@ export async function getAdminDashboardBundle(days = 14): Promise<AdminDashboard
       comments: 0,
     };
     catStat.posts += 1;
-    catStat.views += p.viewsCount;
-    catStat.likes += p.likesCount;
-    catStat.comments += p.commentsCount;
+    catStat.views += viewsCount;
+    catStat.likes += likesCount;
+    catStat.comments += commentsCount;
     catMap.set(normalizedCat, catStat);
+
+    const resolvedTitle =
+      titleByPost.get(p.id) || stripHtmlToText(p.content).slice(0, 80) || `Post #${p.id}`;
 
     return {
       id: p.id,
       slug: p.slug || String(p.id),
-      title: p.title,
+      title: resolvedTitle,
       category: normalizedCat,
       status,
       authorId: p.authorId,
       authorName: p.authorName,
       authorEmail: p.authorEmail,
-      readingTimeMinutes: p.readingTimeMinutes,
-      viewsCount: p.viewsCount,
-      likesCount: p.likesCount,
-      commentsCount: p.commentsCount,
+      viewsCount,
+      likesCount,
+      commentsCount,
       publishedAt: p.publishedAt.toISOString(),
       createdAt: p.createdAt.toISOString(),
       updatedAt: p.updatedAt.toISOString(),
@@ -4879,7 +5496,10 @@ export async function getAdminDashboardBundle(days = 14): Promise<AdminDashboard
     postId: c.postId,
     parentId: c.parentId ?? null,
     postSlug: c.postSlug || String(c.postId),
-    postTitle: c.postTitle,
+    postTitle:
+      titleByPost.get(c.postId) ||
+      stripHtmlToText(c.postContent).slice(0, 80) ||
+      `Post #${c.postId}`,
     authorId: c.authorId,
     authorName: c.authorName,
     authorEmail: c.authorEmail,
@@ -4966,18 +5586,29 @@ export async function adminUpdatePost(
       updates.publishedAt = new Date();
     }
   }
-  if (input.category) {
-    updates.category = input.category;
-  }
-  if (typeof input.title === 'string' && input.title.trim()) {
-    updates.title = input.title.trim().slice(0, 160);
-  }
 
   const [updated] = await db
     .update(posts)
     .set(updates)
     .where(eq(posts.id, postId))
     .returning();
+
+  const metaPairs: Array<{ key: string; value: string }> = [];
+  if (input.category) {
+    metaPairs.push({ key: 'category', value: input.category });
+  }
+  if (typeof input.title === 'string' && input.title.trim()) {
+    metaPairs.push({ key: 'title', value: input.title.trim().slice(0, 160) });
+  }
+  for (const pair of metaPairs) {
+    await db
+      .insert(postMetas)
+      .values({ postId, metaKey: pair.key, metaValue: pair.value })
+      .onConflictDoUpdate({
+        target: [postMetas.postId, postMetas.metaKey],
+        set: { metaValue: pair.value },
+      });
+  }
 
   invalidatePublicPostCaches();
   return updated ?? null;
@@ -4992,15 +5623,24 @@ export async function adminBulkUpdatePosts(
   if (input.status === 'published' || input.status === 'draft') {
     updates.status = input.status;
   }
-  if (input.category) {
-    updates.category = input.category;
-  }
   const updated = await db
     .update(posts)
     .set(updates)
     .where(inArray(posts.id, postIds))
     .returning({ id: posts.id });
-  if (updated.length > 0) invalidatePublicPostCaches();
+
+  if (input.category) {
+    for (const pid of postIds) {
+      await db
+        .insert(postMetas)
+        .values({ postId: pid, metaKey: 'category', metaValue: input.category })
+        .onConflictDoUpdate({
+          target: [postMetas.postId, postMetas.metaKey],
+          set: { metaValue: input.category },
+        });
+    }
+  }
+  if (updated.length > 0 || input.category) invalidatePublicPostCaches();
   return updated.length;
 }
 
@@ -5019,7 +5659,6 @@ export async function adminDeletePost(postId: number): Promise<boolean> {
     .select({
       id: posts.id,
       authorId: posts.authorId,
-      repostOfId: posts.repostOfId,
     })
     .from(posts)
     .where(eq(posts.id, postId))
@@ -5027,27 +5666,33 @@ export async function adminDeletePost(postId: number): Promise<boolean> {
 
   if (!existing) return false;
 
+  const [repostLink] = await db
+    .select({ postId: postReposts.postId, userId: postReposts.userId })
+    .from(postReposts)
+    .where(eq(postReposts.repostPostId, postId))
+    .limit(1);
+
   const deleted = await db
     .delete(posts)
     .where(eq(posts.id, postId))
     .returning({ id: posts.id });
   if (deleted.length > 0) {
-    if (existing.repostOfId) {
+    if (repostLink) {
       await db
         .delete(postReposts)
         .where(
           and(
-            eq(postReposts.postId, existing.repostOfId),
-            eq(postReposts.userId, existing.authorId)
+            eq(postReposts.postId, repostLink.postId),
+            eq(postReposts.userId, repostLink.userId)
           )
         );
       await db
-        .update(posts)
+        .update(postCounts)
         .set({
-          repostsCount: sql`GREATEST(${posts.repostsCount} - 1, 0)`,
+          repostsCount: sql`GREATEST(${postCounts.repostsCount} - 1, 0)`,
           updatedAt: new Date(),
         })
-        .where(eq(posts.id, existing.repostOfId));
+        .where(eq(postCounts.postId, repostLink.postId));
     }
     invalidatePublicPostCaches();
   }
@@ -5145,13 +5790,23 @@ export async function adminDeleteComment(commentId: number): Promise<boolean> {
       .select({ count: sql<number>`count(*)` })
       .from(postComments)
       .where(eq(postComments.postId, comment.postId));
+    const remainingCount = Number(remaining?.count ?? 0);
     await tx
-      .update(posts)
-      .set({
-        commentsCount: Number(remaining?.count ?? 0),
-        updatedAt: new Date(),
+      .insert(postCounts)
+      .values({
+        postId: comment.postId,
+        viewsCount: 0,
+        likesCount: 0,
+        commentsCount: remainingCount,
+        repostsCount: 0,
       })
-      .where(eq(posts.id, comment.postId));
+      .onConflictDoUpdate({
+        target: postCounts.postId,
+        set: {
+          commentsCount: remainingCount,
+          updatedAt: new Date(),
+        },
+      });
 
     invalidatePublicPostCaches();
     return true;
@@ -5178,13 +5833,23 @@ export async function adminBulkDeleteComments(commentIds: number[]): Promise<num
         .select({ count: sql<number>`count(*)` })
         .from(postComments)
         .where(eq(postComments.postId, postId));
+      const remainingCount = Number(remaining?.count ?? 0);
       await tx
-        .update(posts)
-        .set({
-          commentsCount: Number(remaining?.count ?? 0),
-          updatedAt: new Date(),
+        .insert(postCounts)
+        .values({
+          postId,
+          viewsCount: 0,
+          likesCount: 0,
+          commentsCount: remainingCount,
+          repostsCount: 0,
         })
-        .where(eq(posts.id, postId));
+        .onConflictDoUpdate({
+          target: postCounts.postId,
+          set: {
+            commentsCount: remainingCount,
+            updatedAt: new Date(),
+          },
+        });
     }
 
     invalidatePublicPostCaches();
@@ -5398,4 +6063,303 @@ export async function clearUserActivities(userId: number): Promise<void> {
   } catch (error) {
     console.error('Database query failed (clearUserActivities):', error);
   }
+}
+
+export async function toggleCourseEnrollment(
+  postId: number,
+  userId: number
+): Promise<{ enrolled: boolean; enrollmentsCount: number }> {
+  await ensureUserExtendedColumns();
+  return await db.transaction(async (tx) => {
+    const [post] = await tx
+      .select({
+        id: posts.id,
+        authorId: posts.authorId,
+        type: posts.type,
+        templateType: posts.templateType,
+        status: posts.status,
+      })
+      .from(posts)
+      .where(eq(posts.id, postId))
+      .limit(1);
+    if (!post || post.status !== 'published') {
+      throw new Error('Course not found.');
+    }
+
+    const [existing] = await tx
+      .select()
+      .from(courseEnrollments)
+      .where(and(eq(courseEnrollments.postId, postId), eq(courseEnrollments.userId, userId)))
+      .limit(1);
+
+    let enrolled = false;
+    if (existing) {
+      await tx
+        .delete(courseEnrollments)
+        .where(and(eq(courseEnrollments.postId, postId), eq(courseEnrollments.userId, userId)));
+      enrolled = false;
+    } else {
+      await tx
+        .insert(courseEnrollments)
+        .values({ postId, userId })
+        .onConflictDoNothing();
+      enrolled = true;
+    }
+
+    const [countRow] = await tx
+      .select({ count: sql<number>`count(*)` })
+      .from(courseEnrollments)
+      .where(eq(courseEnrollments.postId, postId));
+
+    invalidatePublicPostCaches();
+    return {
+      enrolled,
+      enrollmentsCount: Number(countRow?.count ?? 0),
+    };
+  });
+}
+
+export async function listUserAppliedJobs(
+  userId: number
+): Promise<UserJobApplicationItem[]> {
+  try {
+    await ensureUserExtendedColumns();
+    const rows = await db
+      .select({
+        app: jobApplications,
+        post: postCardSelection,
+        author: authorPublicSelection,
+      })
+      .from(jobApplications)
+      .innerJoin(posts, eq(jobApplications.postId, posts.id))
+      .innerJoin(users, eq(posts.authorId, users.id))
+      .where(eq(jobApplications.applicantId, userId))
+      .orderBy(desc(jobApplications.createdAt));
+
+    if (rows.length === 0) return [];
+    const mappedPosts = await applyViewerFlagsToPosts(
+      await attachNormalizedPostData(
+        rows.map((r) => mapPostRow({ post: r.post, author: r.author }))
+      ),
+      userId
+    );
+    const postById = new Map(mappedPosts.map((p) => [p.id, p]));
+
+    return rows
+      .map((r) => {
+        const post = postById.get(r.app.postId);
+        if (!post) return null;
+        return {
+          id: r.app.id,
+          postId: r.app.postId,
+          fullName: r.app.fullName,
+          email: r.app.email,
+          portfolioUrl: r.app.portfolioUrl,
+          resumeUrl: r.app.resumeUrl,
+          coverNote: r.app.coverNote,
+          status: r.app.status || 'submitted',
+          createdAt: r.app.createdAt.toISOString(),
+          post,
+        };
+      })
+      .filter((item): item is UserJobApplicationItem => Boolean(item));
+  } catch (error) {
+    console.error('Database query failed (listUserAppliedJobs):', error);
+    return [];
+  }
+}
+
+export async function listUserCourses(userId: number): Promise<{
+  enrolled: BlogPost[];
+  created: BlogPost[];
+}> {
+  try {
+    await ensureUserExtendedColumns();
+    const [enrollRows, createdRows] = await Promise.all([
+      db
+        .select({ post: postCardSelection, author: authorPublicSelection })
+        .from(courseEnrollments)
+        .innerJoin(posts, eq(courseEnrollments.postId, posts.id))
+        .innerJoin(users, eq(posts.authorId, users.id))
+        .where(
+          and(
+            eq(courseEnrollments.userId, userId),
+            eq(posts.status, 'published')
+          )
+        )
+        .orderBy(desc(courseEnrollments.createdAt)),
+      db
+        .select({ post: postCardSelection, author: authorPublicSelection })
+        .from(posts)
+        .innerJoin(users, eq(posts.authorId, users.id))
+        .where(
+          and(
+            eq(posts.authorId, userId),
+            or(eq(posts.type, 'course'), eq(posts.templateType, 'course'))
+          )
+        )
+        .orderBy(desc(posts.updatedAt)),
+    ]);
+
+    const mappedEnrolled = await attachNormalizedPostData(
+      enrollRows.map((row) => mapPostRow(row))
+    );
+    const mappedCreated = await attachNormalizedPostData(
+      createdRows.map((row) => mapPostRow(row))
+    );
+
+    const [hydratedEnrolled, hydratedCreated] = await Promise.all([
+      applyViewerFlagsToPosts(
+        await attachCourseLessonsToPosts(await attachRepostedAndPollData(mappedEnrolled)),
+        userId
+      ),
+      applyViewerFlagsToPosts(
+        await attachCourseLessonsToPosts(await attachRepostedAndPollData(mappedCreated)),
+        userId
+      ),
+    ]);
+
+    return {
+      enrolled: hydratedEnrolled,
+      created: hydratedCreated,
+    };
+  } catch (error) {
+    console.error('Database query failed (listUserCourses):', error);
+    return { enrolled: [], created: [] };
+  }
+}
+
+export async function listReelsVideos(
+  viewerId: number | null,
+  options?: {
+    filter?: 'all' | 'following' | 'trending';
+    initialPostId?: number | null;
+    limit?: number;
+    offset?: number;
+  }
+): Promise<{ videos: BlogPost[]; hasMore: boolean }> {
+  try {
+    await ensureUserExtendedColumns();
+    const filter = options?.filter ?? 'all';
+    const safeLimit = Math.min(Math.max(Number(options?.limit ?? 12), 1), 30);
+    const safeOffset = Math.max(Number(options?.offset ?? 0), 0);
+    const initialPostId = options?.initialPostId ?? null;
+
+    const followedAuthorIds: number[] = [];
+    if (viewerId) {
+      const followRows = await db
+        .select({ followingId: userFollows.followingId })
+        .from(userFollows)
+        .where(eq(userFollows.followerId, viewerId));
+      for (const r of followRows) followedAuthorIds.push(r.followingId);
+    }
+
+    const mediaVideoPostRows = await db
+      .select({ postId: postMedias.postId })
+      .from(postMedias)
+      .where(
+        and(
+          eq(postMedias.mediaType, 'video'),
+          ne(postMedias.url, '')
+        )
+      );
+    const videoPostIdSet = new Set(mediaVideoPostRows.map((r) => r.postId));
+
+    const candidateIds = Array.from(videoPostIdSet);
+    if (candidateIds.length === 0) {
+      return { videos: [], hasMore: false };
+    }
+
+    const conditions = [
+      inArray(posts.id, candidateIds),
+      eq(posts.status, 'published'),
+      eq(users.isSuspended, false),
+    ];
+
+    if (filter === 'following') {
+      if (followedAuthorIds.length === 0 && !initialPostId) {
+        return { videos: [], hasMore: false };
+      }
+      const allowedAuthors =
+        followedAuthorIds.length > 0 ? followedAuthorIds : [-1];
+      if (initialPostId) {
+        conditions.push(
+          or(inArray(posts.authorId, allowedAuthors), eq(posts.id, initialPostId))!
+        );
+      } else {
+        conditions.push(inArray(posts.authorId, allowedAuthors));
+      }
+    }
+
+    const rows = await db
+      .select({ post: postCardSelection, author: authorPublicSelection })
+      .from(posts)
+      .innerJoin(users, eq(posts.authorId, users.id))
+      .leftJoin(postCounts, eq(posts.id, postCounts.postId))
+      .where(and(...conditions))
+      .orderBy(
+        filter === 'trending'
+          ? desc(
+              sql`(COALESCE(${postCounts.likesCount}, 0) * 4 + COALESCE(${postCounts.commentsCount}, 0) * 6 + COALESCE(${postCounts.viewsCount}, 0))`
+            )
+          : desc(posts.publishedAt),
+        desc(posts.id)
+      );
+
+    const mappedAll = await attachNormalizedPostData(rows.map((r) => mapPostRow(r)));
+    const accessible = mappedAll.filter((p) => {
+      if (!hasPlayableVideo(p)) return false;
+      if (p.visibility === 'public' || p.authorId === viewerId) return true;
+      if (p.visibility === 'specific') {
+        return viewerId !== null && p.allowedUserIds.includes(viewerId);
+      }
+      return false;
+    });
+
+    if (initialPostId && safeOffset === 0) {
+      accessible.sort((a, b) => {
+        if (a.id === initialPostId) return -1;
+        if (b.id === initialPostId) return 1;
+        return 0;
+      });
+    }
+
+    const slice = accessible.slice(safeOffset, safeOffset + safeLimit);
+    const hydrated = await applyViewerFlagsToPosts(
+      await attachRepostedAndPollData(slice),
+      viewerId
+    );
+
+    return {
+      videos: hydrated,
+      hasMore: safeOffset + slice.length < accessible.length,
+    };
+  } catch (error) {
+    console.error('Database query failed (listReelsVideos):', error);
+    return { videos: [], hasMore: false };
+  }
+}
+
+function hasPlayableVideo(post: BlogPost): boolean {
+  return (post.templateData?.media ?? []).some(
+    (m) => m.kind === 'video' && Boolean(m.url)
+  );
+}
+
+export async function getPostTitleForNotificationOrJob(
+  postId: number
+): Promise<string> {
+  const [meta] = await db
+    .select({ metaValue: postMetas.metaValue })
+    .from(postMetas)
+    .where(and(eq(postMetas.postId, postId), eq(postMetas.metaKey, 'title')))
+    .limit(1);
+  if (meta?.metaValue?.trim()) return meta.metaValue.trim();
+
+  const [post] = await db
+    .select({ content: posts.content })
+    .from(posts)
+    .where(eq(posts.id, postId))
+    .limit(1);
+  return post?.content ? stripHtmlToText(post.content).slice(0, 90) : '';
 }

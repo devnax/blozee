@@ -36,11 +36,13 @@ interface AppContextValue {
   notifications: UserNotification[];
   trendingPosts: BlogPost[];
   unreadCount: number;
+  notificationsHasMore: boolean;
+  loadingMoreNotifications: boolean;
   refreshActivity: () => Promise<void>;
+  loadMoreNotifications: () => Promise<void>;
   markNotificationRead: (id: number) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
   deleteNotification: (id: number) => Promise<void>;
-  clearAllNotifications: () => Promise<void>;
   pushPermission: NotificationPermission | 'unsupported';
   requestPushPermission: () => Promise<NotificationPermission | 'unsupported'>;
   resolveMediaUrl: (url: string) => string;
@@ -104,6 +106,9 @@ export default function AppProviders({
   const [authLoading, setAuthLoading] = useState(true);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [notifications, setNotifications] = useState<UserNotification[]>([]);
+  const [serverUnreadCount, setServerUnreadCount] = useState(0);
+  const [notificationsHasMore, setNotificationsHasMore] = useState(false);
+  const [loadingMoreNotifications, setLoadingMoreNotifications] = useState(false);
   const [trendingPosts, setTrendingPosts] = useState<BlogPost[]>([]);
   const [toasts, setToasts] = useState<ToastAlert[]>([]);
   const [pushPermission, setPushPermission] = useState<
@@ -239,16 +244,29 @@ export default function AppProviders({
 
   const refreshActivity = useCallback(async () => {
     try {
-      const res = await apiFetch('/api/notifications');
+      const res = await apiFetch('/api/notifications?limit=20&offset=0&trending=1');
       if (!res.ok) return;
       const data = (await res.json()) as {
         notifications: UserNotification[];
+        unreadCount?: number;
+        hasMore?: boolean;
         trending: BlogPost[];
       };
 
       const incoming = data.notifications || [];
       setTrendingPosts(data.trending || []);
-      setNotifications(incoming);
+      if (typeof data.unreadCount === 'number') {
+        setServerUnreadCount(data.unreadCount);
+      }
+      setNotifications((prev) => {
+        if (prev.length <= 20) {
+          setNotificationsHasMore(Boolean(data.hasMore));
+          return incoming;
+        }
+        const incomingIds = new Set(incoming.map((n) => n.id));
+        const tail = prev.filter((n) => !incomingIds.has(n.id));
+        return [...incoming, ...tail];
+      });
 
       if (initialLoadRef.current) {
         for (const item of incoming) {
@@ -267,19 +285,22 @@ export default function AppProviders({
 
       if (freshUnread.length > 0) {
         const latest = freshUnread[0];
-        let title = `${latest.actorName} liked your essay`;
+        let title = `${latest.actorName} liked your post`;
         let body = latest.postTitle;
         let href = `/post/${latest.postSlug || latest.postId}`;
-        let actionLabel = 'View essay';
+        let actionLabel = 'View post';
 
         if (latest.type === 'comment') {
-          title = `${latest.actorName} commented on your essay`;
+          title = `${latest.actorName} commented on your post`;
           body = `${latest.postTitle}${latest.excerpt ? ` — "${latest.excerpt}"` : ''}`;
+        } else if (latest.type === 'repost') {
+          title = `${latest.actorName} reposted your post`;
+          body = latest.postTitle || latest.excerpt || 'See the reposted post';
         } else if (latest.type === 'follow') {
           title = `${latest.actorName} started following you`;
           body = 'You have a new follower on blozee.';
-          href = '/notifications';
-          actionLabel = 'View activity';
+          href = latest.actorUsername ? `/u/${latest.actorUsername}` : '/followers';
+          actionLabel = 'View profile';
         }
 
         const toastId = latest.id;
@@ -328,10 +349,45 @@ export default function AppProviders({
     return () => clearInterval(timer);
   }, [authLoading, refreshActivity, user?.id]);
 
+  const loadMoreNotifications = useCallback(async () => {
+    if (loadingMoreNotifications || !notificationsHasMore || !user?.id) return;
+    setLoadingMoreNotifications(true);
+    try {
+      const res = await apiFetch(
+        `/api/notifications?limit=20&offset=${notifications.length}`
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        notifications: UserNotification[];
+        hasMore?: boolean;
+        unreadCount?: number;
+      };
+      const incoming = data.notifications || [];
+      if (typeof data.unreadCount === 'number') {
+        setServerUnreadCount(data.unreadCount);
+      }
+      setNotificationsHasMore(Boolean(data.hasMore));
+      if (incoming.length > 0) {
+        setNotifications((prev) => {
+          const existingIds = new Set(prev.map((n) => n.id));
+          return [...prev, ...incoming.filter((n) => !existingIds.has(n.id))];
+        });
+      }
+    } finally {
+      setLoadingMoreNotifications(false);
+    }
+  }, [apiFetch, loadingMoreNotifications, notifications.length, notificationsHasMore, user?.id]);
+
   const markNotificationRead = useCallback(
     async (id: number) => {
       setNotifications((prev) =>
-        prev.map((n) => (n.id === id ? { ...n, read: true } : n))
+        prev.map((n) => {
+          if (n.id === id && !n.read) {
+            setServerUnreadCount((c) => Math.max(0, c - 1));
+            return { ...n, read: true };
+          }
+          return n;
+        })
       );
       await apiFetch('/api/notifications', {
         method: 'PATCH',
@@ -344,6 +400,7 @@ export default function AppProviders({
 
   const markAllNotificationsRead = useCallback(async () => {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    setServerUnreadCount(0);
     await apiFetch('/api/notifications', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -353,7 +410,13 @@ export default function AppProviders({
 
   const deleteNotification = useCallback(
     async (id: number) => {
-      setNotifications((prev) => prev.filter((n) => n.id !== id));
+      setNotifications((prev) => {
+        const target = prev.find((n) => n.id === id);
+        if (target && !target.read) {
+          setServerUnreadCount((c) => Math.max(0, c - 1));
+        }
+        return prev.filter((n) => n.id !== id);
+      });
       await apiFetch('/api/notifications', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
@@ -362,15 +425,6 @@ export default function AppProviders({
     },
     [apiFetch]
   );
-
-  const clearAllNotifications = useCallback(async () => {
-    setNotifications([]);
-    await apiFetch('/api/notifications', {
-      method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ clearAll: true }),
-    });
-  }, [apiFetch]);
 
   const requestPushPermission = useCallback(async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) {
@@ -395,7 +449,10 @@ export default function AppProviders({
     [r2AssetBaseUrl]
   );
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const unreadCount = Math.max(
+    serverUnreadCount,
+    notifications.filter((n) => !n.read).length
+  );
 
   return (
     <AppErrorBoundary>
@@ -412,11 +469,13 @@ export default function AppProviders({
           notifications,
           trendingPosts,
           unreadCount,
+          notificationsHasMore,
+          loadingMoreNotifications,
           refreshActivity,
+          loadMoreNotifications,
           markNotificationRead,
           markAllNotificationsRead,
           deleteNotification,
-          clearAllNotifications,
           pushPermission,
           requestPushPermission,
           resolveMediaUrl,

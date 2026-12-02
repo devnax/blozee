@@ -121,10 +121,10 @@ export async function POST(
       .select({
         id: posts.id,
         authorId: posts.authorId,
-        title: posts.title,
         status: posts.status,
         type: posts.type,
         templateType: posts.templateType,
+        title: sql<string>`COALESCE((SELECT pm.meta_value FROM post_metas pm WHERE pm.post_id = ${posts.id} AND pm.meta_key = 'title' LIMIT 1), '')`,
       })
       .from(posts)
       .where(eq(posts.id, postId))

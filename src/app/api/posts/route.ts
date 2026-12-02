@@ -7,13 +7,14 @@ import {
   listPublishedPostsFeed,
   listRepostedPosts,
   listSavedPosts,
+  listUserAppliedJobs,
+  listUserCourses,
   seedStarterPostsForAuthor,
 } from '@/db/queries.ts';
 import { assertCsrfProtection, getAuthUserFromRequest } from '@/lib/auth';
-import { BLOG_CATEGORIES, VALIDATION_LIMITS, type BlogCategory } from '@/lib/constants';
+import { BLOG_CATEGORIES, VALIDATION_LIMITS, type BlogCategory, type PostType } from '@/lib/constants';
 import {
   buildExcerpt,
-  estimateReadingTime,
   extractHashtagsFromText,
   extractMentionsFromText,
   normalizeAllowedUserIds,
@@ -162,6 +163,24 @@ export async function GET(request: NextRequest) {
     const saved = request.nextUrl.searchParams.get('saved') === '1';
     const liked = request.nextUrl.searchParams.get('liked') === '1';
     const reposted = request.nextUrl.searchParams.get('reposted') === '1';
+    const appliedJobs = request.nextUrl.searchParams.get('appliedJobs') === '1';
+    const myCourses = request.nextUrl.searchParams.get('myCourses') === '1';
+
+    if (appliedJobs) {
+      if (!authUser) {
+        return NextResponse.json({ error: 'Sign in required.' }, { status: 401 });
+      }
+      const applications = await listUserAppliedJobs(authUser.id);
+      return NextResponse.json({ applications });
+    }
+
+    if (myCourses) {
+      if (!authUser) {
+        return NextResponse.json({ error: 'Sign in required.' }, { status: 401 });
+      }
+      const courses = await listUserCourses(authUser.id);
+      return NextResponse.json(courses);
+    }
 
     if (mine) {
       if (!authUser) {
@@ -196,6 +215,17 @@ export async function GET(request: NextRequest) {
     }
 
     const category = request.nextUrl.searchParams.get('category') || 'All';
+    const rawType = request.nextUrl.searchParams.get('type') || '';
+    const postType: 'all' | PostType =
+      rawType === 'feed' ||
+      rawType === 'article' ||
+      rawType === 'job' ||
+      rawType === 'course' ||
+      rawType === 'product'
+        ? rawType
+        : rawType === 'post'
+          ? 'feed'
+          : 'all';
     const tag = request.nextUrl.searchParams.get('tag') || '';
     const search = request.nextUrl.searchParams.get('search') || '';
     const rawSort = request.nextUrl.searchParams.get('sort');
@@ -212,6 +242,7 @@ export async function GET(request: NextRequest) {
 
     const result = await listPublishedPostsFeed({
       category,
+      type: postType,
       tag,
       search,
       sort,
@@ -365,7 +396,6 @@ export async function POST(request: NextRequest) {
       templateType,
       templateData,
       courseLessons: Array.isArray(body.courseLessons) ? body.courseLessons : undefined,
-      readingTimeMinutes: estimateReadingTime(derived.contentHtml),
     });
 
     const hydrated = await getPostByIdForViewer(created.id, authUser.id);

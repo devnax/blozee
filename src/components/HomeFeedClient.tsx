@@ -389,7 +389,7 @@ export default function HomeFeedClient({
         <LeftNavSidebar />
 
         {/* CENTER FEED: Compact FB/X Feed Column */}
-        <main className="flex-1 min-w-0 w-full space-y-0 sm:space-y-5">
+        <main className="flex-1 min-w-0 w-full space-y-2 sm:space-y-3">
           {/* Inline FB/X-Style Toggle Post Share Box (No Dialog) */}
           <InlinePostComposer
             mode="feed"
@@ -679,9 +679,9 @@ export default function HomeFeedClient({
         open={Boolean(repostTarget)}
         post={repostTarget}
         onClose={() => setRepostTarget(null)}
-        onSuccess={({ reposted, repostsCount, rootPostId }) => {
-          setPosts((prev) =>
-            prev.map((item) => {
+        onSuccess={({ reposted, repostsCount, repostPost, rootPostId }) => {
+          setPosts((prev) => {
+            const updated = prev.map((item) => {
               if (item.id === rootPostId) {
                 return { ...item, repostedByMe: reposted, repostsCount };
               }
@@ -689,10 +689,20 @@ export default function HomeFeedClient({
                 return { ...item, repostedByMe: reposted };
               }
               return item;
-            })
-          );
-          if (reposted) {
-            void fetchBatch(0, false);
+            });
+            if (reposted && repostPost) {
+              const filtered = updated.filter((p) => p.id !== repostPost.id);
+              return [repostPost, ...filtered];
+            }
+            if (!reposted) {
+              return updated.filter(
+                (p) => !(p.authorId === user?.id && p.repostedPost?.id === rootPostId)
+              );
+            }
+            return updated;
+          });
+          if (reposted && repostPost) {
+            setTotalCount((c) => c + 1);
           }
         }}
       />
