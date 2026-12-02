@@ -1275,6 +1275,7 @@ export default function InlinePostComposer({
     }
     setExpanded(false);
     setVisibilityMenuOpen(false);
+    onCancelEdit?.();
   };
 
   const handleConfirmDiscard = async () => {
@@ -1300,6 +1301,7 @@ export default function InlinePostComposer({
       resetForm();
       setExpanded(false);
       setVisibilityMenuOpen(false);
+      onCancelEdit?.();
     }
   };
 
