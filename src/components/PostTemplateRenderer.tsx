@@ -633,12 +633,12 @@ function QaAccordionBlock({ items }: { items: PostQaItem[] }) {
   );
 }
 
-function ComparisonBlock({
+export function ComparisonBlock({
   items,
   onExpandImage,
 }: {
   items: PostComparisonItem[];
-  onExpandImage: (
+  onExpandImage?: (
     url: string,
     caption: string,
     list?: ImagePlayerItem[],
@@ -761,7 +761,7 @@ function ComparisonBlock({
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
-            onExpandImage(
+            onExpandImage?.(
               item.imageUrl,
               item.label || `Option ${idx + 1}`,
               comparisonImages,

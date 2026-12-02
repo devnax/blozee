@@ -29,6 +29,14 @@ import { useApp } from '@/components/AppProviders';
 import ImageEditorModal from '@/components/ImageEditorModal';
 import LeftNavSidebar from '@/components/LeftNavSidebar';
 import SafeImage from '@/components/SafeImage';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { GENERATED_ASSETS, VALIDATION_LIMITS } from '@/lib/constants';
 import { getUserProfilePath, uploadImageToR2 } from '@/lib/sanitize';
 import type { AuthUser, SignupAlertLogItem, SignupAlertSettings } from '@/lib/types';
@@ -94,11 +102,13 @@ export default function SettingsPage() {
   const [mfaDisableCode, setMfaDisableCode] = useState('');
   const [activeSection, setActiveSection] = useState<string>('general');
 
-  // Change password via email confirmation
-  const [passwordChangeStep, setPasswordChangeStep] = useState<'idle' | 'confirm'>('idle');
-  const [passwordToken, setPasswordToken] = useState('');
+  // Change password (inline new password + old password confirmation dialog)
+  const [passwordFormOpen, setPasswordFormOpen] = useState(false);
+  const [oldPasswordModalOpen, setOldPasswordModalOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [oldPasswordError, setOldPasswordError] = useState('');
   const [passwordBusy, setPasswordBusy] = useState(false);
 
   // Admin signup email alerts
@@ -121,14 +131,8 @@ export default function SettingsPage() {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const sec = params.get('section');
-    const tok = params.get('passwordToken');
     if (sec && ['general', 'skills', 'socials', 'notifications', 'security', 'alerts'].includes(sec)) {
       setActiveSection(sec);
-    }
-    if (tok) {
-      setActiveSection('security');
-      setPasswordToken(tok);
-      setPasswordChangeStep('confirm');
     }
   }, []);
 
@@ -431,37 +435,11 @@ export default function SettingsPage() {
     setMessage('Two-factor authentication disabled.');
   };
 
-  const handleRequestPasswordChangeEmail = async () => {
-    setPasswordBusy(true);
-    setError('');
-    setMessage('');
-    try {
-      const res = await apiFetch('/api/auth/change-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'request' }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        emailSent?: boolean;
-        error?: string;
-      };
-      if (!res.ok || !data.emailSent) {
-        setError(data.error || 'Unable to send password confirmation email.');
-        return;
-      }
-      setPasswordChangeStep('confirm');
-      setMessage(
-        `Confirmation email sent to ${user.email}. Check your inbox, paste the confirmation token (or click the link), and enter your new password.`
-      );
-    } finally {
-      setPasswordBusy(false);
-    }
-  };
-
-  const handleConfirmPasswordChange = async (e: React.FormEvent) => {
+  const handleOpenOldPasswordConfirm = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setMessage('');
+    setOldPasswordError('');
     if (newPassword.length < 8) {
       setError('New password must be at least 8 characters.');
       return;
@@ -470,14 +448,24 @@ export default function SettingsPage() {
       setError('Passwords do not match.');
       return;
     }
+    setCurrentPassword('');
+    setOldPasswordModalOpen(true);
+  };
+
+  const handleConfirmPasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOldPasswordError('');
+    if (!currentPassword) {
+      setOldPasswordError('Please enter your current password.');
+      return;
+    }
     setPasswordBusy(true);
     try {
       const res = await apiFetch('/api/auth/change-password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'confirm',
-          token: passwordToken,
+          currentPassword,
           newPassword,
         }),
       });
@@ -486,14 +474,16 @@ export default function SettingsPage() {
         error?: string;
       };
       if (!res.ok || !data.updated) {
-        setError(data.error || 'Unable to update password.');
+        setOldPasswordError(data.error || 'Unable to update password.');
         return;
       }
-      setPasswordChangeStep('idle');
-      setPasswordToken('');
+      setOldPasswordModalOpen(false);
+      setPasswordFormOpen(false);
+      setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      setMessage('Your password has been updated.');
+      setOldPasswordError('');
+      setMessage('Your password has been changed.');
     } finally {
       setPasswordBusy(false);
     }
@@ -1321,7 +1311,7 @@ export default function SettingsPage() {
         </section>
       )}
 
-      {/* TAB 6: SECURITY (PASSWORD CHANGE VIA EMAIL + TWO-FACTOR AUTHENTICATION) */}
+      {/* TAB 6: SECURITY (CHANGE PASSWORD + TWO-FACTOR AUTHENTICATION) */}
       {activeSection === 'security' && (
       <div id="security" className="space-y-4">
       <section className="p-6 rounded-none sm:rounded-xl border-x-0 border-y sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922]">
@@ -1333,52 +1323,33 @@ export default function SettingsPage() {
                 Change Password
               </h2>
               <p className="text-xs text-stone-500 dark:text-stone-400">
-                Confirm via your email ({user.email}) before setting a new password.
+                Update your account password.
               </p>
             </div>
           </div>
 
-          {passwordChangeStep === 'idle' && (
+          {!passwordFormOpen && (
             <button
               type="button"
-              disabled={passwordBusy}
-              onClick={() => void handleRequestPasswordChangeEmail()}
-              className="px-4 py-2 text-xs font-semibold rounded-lg border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800 disabled:opacity-50 transition-colors"
+              onClick={() => {
+                setError('');
+                setMessage('');
+                setNewPassword('');
+                setConfirmPassword('');
+                setPasswordFormOpen(true);
+              }}
+              className="px-4 py-2 text-xs font-semibold rounded-lg border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 hover:bg-stone-50 dark:hover:bg-stone-800 transition-colors"
             >
-              {passwordBusy ? 'Sending Email...' : 'Send Confirmation Email'}
+              Change Password
             </button>
           )}
         </div>
 
-        {passwordChangeStep === 'confirm' && (
+        {passwordFormOpen && (
           <form
-            onSubmit={handleConfirmPasswordChange}
+            onSubmit={handleOpenOldPasswordConfirm}
             className="mt-5 pt-5 border-t border-stone-200 dark:border-stone-800 space-y-4"
           >
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-medium text-stone-600 dark:text-stone-400">
-                  Email Confirmation Token
-                </label>
-                <button
-                  type="button"
-                  disabled={passwordBusy}
-                  onClick={() => void handleRequestPasswordChangeEmail()}
-                  className="text-xs font-medium text-[#9a3412] dark:text-[#ea8c55] hover:underline disabled:opacity-50"
-                >
-                  Resend email
-                </button>
-              </div>
-              <input
-                type="text"
-                value={passwordToken}
-                onChange={(e) => setPasswordToken(e.target.value)}
-                placeholder="Paste confirmation token from your email"
-                required
-                className="w-full px-3.5 py-2 text-xs font-mono rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50/70 dark:bg-[#101216] text-stone-900 dark:text-stone-100 focus:outline-none focus:border-[#9a3412] dark:focus:border-[#ea8c55]"
-              />
-            </div>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-stone-600 dark:text-stone-400 mb-1.5">
@@ -1414,16 +1385,14 @@ export default function SettingsPage() {
             <div className="flex items-center gap-3">
               <button
                 type="submit"
-                disabled={passwordBusy}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 disabled:opacity-50 transition-colors"
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 transition-colors"
               >
-                {passwordBusy ? 'Updating...' : 'Confirm & Update Password'}
+                Change Password
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  setPasswordChangeStep('idle');
-                  setPasswordToken('');
+                  setPasswordFormOpen(false);
                   setNewPassword('');
                   setConfirmPassword('');
                 }}
@@ -1606,6 +1575,66 @@ export default function SettingsPage() {
           onSave={handleSaveEditedMedia}
         />
       )}
+
+      <Dialog
+        open={oldPasswordModalOpen}
+        onOpenChange={(nextOpen) => {
+          setOldPasswordModalOpen(nextOpen);
+          if (!nextOpen) {
+            setCurrentPassword('');
+            setOldPasswordError('');
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Confirm Current Password</DialogTitle>
+            <DialogDescription>
+              Enter your current password to save your new password.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleConfirmPasswordChange} className="space-y-4">
+            {oldPasswordError && (
+              <div className="p-3 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
+                {oldPasswordError}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium text-stone-600 dark:text-stone-400 mb-1.5">
+                Current Password
+              </label>
+              <input
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="Enter your old password"
+                autoFocus
+                required
+                className="w-full px-3.5 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50/70 dark:bg-[#101216] text-stone-900 dark:text-stone-100 focus:outline-none focus:border-[#9a3412] dark:focus:border-[#ea8c55]"
+              />
+            </div>
+
+            <DialogFooter>
+              <button
+                type="button"
+                onClick={() => setOldPasswordModalOpen(false)}
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={passwordBusy}
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#9a3412] hover:bg-[#7c2d12] dark:bg-[#ea8c55] dark:hover:bg-[#f09b69] text-white dark:text-stone-950 disabled:opacity-50 transition-colors"
+              >
+                {passwordBusy ? 'Updating...' : 'Confirm & Change'}
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -19,7 +19,6 @@ import {
   Loader2,
   Lock,
   MessageSquareText,
-  Music,
   Pencil,
   PieChart,
   Plus,
@@ -41,7 +40,7 @@ import ImageEditorModal from '@/components/ImageEditorModal';
 import LexicalPostEditor, {
   type LexicalPostEditorHandle,
 } from '@/components/LexicalPostEditor';
-import { ProductCarouselBlock } from '@/components/PostTemplateRenderer';
+import { ComparisonBlock, ProductCarouselBlock } from '@/components/PostTemplateRenderer';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -355,6 +354,8 @@ export default function InlinePostComposer({
   const [qaItems, setQaItems] = useState<PostQaItem[]>([]);
   const [comparisonEnabled, setComparisonEnabled] = useState(false);
   const [comparisonItems, setComparisonItems] = useState<PostComparisonItem[]>([]);
+  const [editingComparisonIdx, setEditingComparisonIdx] = useState<number | null>(null);
+  const compareTargetSlotRef = useRef<number | null>(null);
 
   // Product template states + Add Product Dialog
   const [products, setProducts] = useState<ProductItem[]>([]);
@@ -755,23 +756,46 @@ export default function InlinePostComposer({
     if (!files || files.length === 0) return;
     setError('');
     setUploading(true);
+    const targetSlot = compareTargetSlotRef.current;
+    compareTargetSlotRef.current = null;
     try {
-      const remainingSlots = Math.max(0, 3 - comparisonItems.length);
-      const nextItems: PostComparisonItem[] = [];
-      for (const file of Array.from(files).slice(0, remainingSlots)) {
+      const uploadedList: Array<{ url: string }> = [];
+      const maxFiles = targetSlot !== null && files.length === 1 ? 1 : 3;
+      for (const file of Array.from(files).slice(0, maxFiles)) {
+        const localUrl = URL.createObjectURL(file);
         const url = await uploadImageToR2(file, 'inline', apiFetch);
-        nextItems.push({
-          imageUrl: url,
-          label:
-            comparisonItems.length + nextItems.length === 0
-              ? 'Before'
-              : comparisonItems.length + nextItems.length === 1
-                ? 'After'
-                : 'Option 3',
-        });
+        localMediaUrlMapRef.current.set(url, localUrl);
+        uploadedList.push({ url });
       }
-      if (nextItems.length > 0) {
-        setComparisonItems((prev) => [...prev, ...nextItems].slice(0, 3));
+      if (uploadedList.length > 0) {
+        setComparisonItems((prev) => {
+          const next = [...prev];
+          if (targetSlot !== null && uploadedList.length === 1) {
+            const defaultLabel =
+              targetSlot === 0 ? 'Before' : targetSlot === 1 ? 'After' : 'Option 3';
+            if (targetSlot < next.length) {
+              next[targetSlot] = {
+                imageUrl: uploadedList[0].url,
+                label: next[targetSlot].label || defaultLabel,
+              };
+            } else {
+              next.push({
+                imageUrl: uploadedList[0].url,
+                label: defaultLabel,
+              });
+            }
+          } else {
+            for (const item of uploadedList) {
+              if (next.length >= 3) break;
+              next.push({
+                imageUrl: item.url,
+                label:
+                  next.length === 0 ? 'Before' : next.length === 1 ? 'After' : 'Option 3',
+              });
+            }
+          }
+          return next.slice(0, 3);
+        });
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to upload comparison image.');
@@ -2653,80 +2677,135 @@ export default function InlinePostComposer({
                 </div>
               )}
 
-              {/* Builder: Comparison (2 or 3 images) */}
+              {/* Builder: Comparison (Circle image selectors + full live comparison preview + edit) */}
               {(comparisonEnabled || comparisonItems.length > 0) && (
-                <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/80 dark:bg-[#101216] p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between">
+                <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/80 dark:bg-[#101216] p-3.5 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-stone-800 dark:text-stone-200">
-                      Image Comparison ({comparisonItems.length}/3 images — upload 2 or 3)
+                      Image Comparison ({comparisonItems.length}/3 images)
                     </span>
-                    <div className="flex items-center gap-2">
-                      {comparisonItems.length < 3 && (
-                        <button
-                          type="button"
-                          disabled={uploading}
-                          onClick={() => compareInputRef.current?.click()}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#9a3412] dark:bg-[#ea8c55] text-white dark:text-stone-950 text-[11px] font-semibold"
-                        >
-                          <Upload className="w-3 h-3" />
-                          Upload
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const removedUrls = comparisonItems.map((c) => c.imageUrl);
-                          setComparisonItems([]);
-                          setComparisonEnabled(false);
-                          void deleteServerFiles(removedUrls);
-                        }}
-                        className="text-xs text-stone-400 hover:text-red-600"
-                      >
-                        Clear
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const removedUrls = comparisonItems.map((c) => c.imageUrl);
+                        setComparisonItems([]);
+                        setComparisonEnabled(false);
+                        setEditingComparisonIdx(null);
+                        void deleteServerFiles(removedUrls);
+                      }}
+                      className="text-xs text-stone-400 hover:text-red-600"
+                    >
+                      Clear
+                    </button>
                   </div>
-                  {comparisonItems.length > 0 && (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {comparisonItems.map((c, idx) => (
+
+                  {/* Circle Image Selector Boxes */}
+                  <div className="flex flex-wrap items-start justify-center sm:justify-start gap-4 sm:gap-6 pt-1">
+                    {[0, 1, ...(comparisonItems.length >= 2 ? [2] : [])].map((slotIdx) => {
+                      const item = comparisonItems[slotIdx];
+                      const defaultLabel =
+                        slotIdx === 0 ? 'Before' : slotIdx === 1 ? 'After' : '3rd Image';
+                      return (
                         <div
-                          key={`${c.imageUrl}-${idx}`}
-                          className="rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922] overflow-hidden"
+                          key={`compare-slot-${slotIdx}`}
+                          className="flex flex-col items-center gap-1.5 w-24"
                         >
-                          <div className="relative aspect-[4/3]">
-                            <img
-                              src={c.imageUrl}
-                              alt={c.label || `Compare ${idx + 1}`}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                            />
-                            <button
-                              type="button"
-                              onClick={() =>
+                          <div className="relative">
+                            {item ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingComparisonIdx(slotIdx)}
+                                  title="Edit comparison image"
+                                  className="w-18 h-18 sm:w-20 sm:h-20 rounded-full overflow-hidden border-2 border-[#9a3412]/50 dark:border-[#ea8c55]/60 bg-white dark:bg-[#161922] shadow-sm hover:opacity-90 transition-opacity block"
+                                >
+                                  <img
+                                    src={resolveMediaUrl(item.imageUrl)}
+                                    alt={item.label || defaultLabel}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingComparisonIdx(slotIdx)}
+                                  aria-label={`Edit ${item.label || defaultLabel}`}
+                                  title="Edit image"
+                                  className="absolute -bottom-0.5 -left-0.5 w-6 h-6 rounded-full bg-stone-900/85 hover:bg-[#9a3412] text-white border border-white/20 inline-flex items-center justify-center shadow"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const removedUrl = item.imageUrl;
+                                    setComparisonItems((prev) =>
+                                      prev.filter((_, i) => i !== slotIdx)
+                                    );
+                                    if (removedUrl) {
+                                      void deleteServerFiles([removedUrl]);
+                                    }
+                                  }}
+                                  aria-label={`Remove ${item.label || defaultLabel}`}
+                                  title="Remove image"
+                                  className="absolute -top-0.5 -right-0.5 w-6 h-6 rounded-full bg-stone-900/85 hover:bg-red-600 text-white border border-white/20 inline-flex items-center justify-center shadow"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={uploading}
+                                onClick={() => {
+                                  compareTargetSlotRef.current = slotIdx;
+                                  compareInputRef.current?.click();
+                                }}
+                                aria-label={`Select ${defaultLabel}`}
+                                className="w-18 h-18 sm:w-20 sm:h-20 rounded-full border-2 border-dashed border-stone-300 dark:border-stone-700 hover:border-[#9a3412] dark:hover:border-[#ea8c55] bg-white dark:bg-[#161922] text-stone-500 dark:text-stone-400 hover:text-[#9a3412] dark:hover:text-[#ea8c55] flex flex-col items-center justify-center gap-0.5 transition-colors disabled:opacity-50"
+                              >
+                                <Plus className="w-5 h-5" />
+                                <span className="text-[10px] font-semibold">
+                                  {slotIdx === 2 ? 'Optional' : 'Select'}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+
+                          {item ? (
+                            <input
+                              type="text"
+                              value={item.label || ''}
+                              onChange={(e) =>
                                 setComparisonItems((prev) =>
-                                  prev.filter((_, i) => i !== idx)
+                                  prev.map((entry, i) =>
+                                    i === slotIdx ? { ...entry, label: e.target.value } : entry
+                                  )
                                 )
                               }
-                              className="absolute top-1 right-1 p-1 rounded-full bg-black/70 text-white hover:bg-red-600"
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          </div>
-                          <input
-                            type="text"
-                            value={c.label || ''}
-                            onChange={(e) =>
-                              setComparisonItems((prev) =>
-                                prev.map((item, i) =>
-                                  i === idx ? { ...item, label: e.target.value } : item
-                                )
-                              )
-                            }
-                            placeholder={`Label ${idx + 1}`}
-                            className="w-full px-2 py-1 text-[11px] bg-transparent border-t border-stone-200 dark:border-stone-800 focus:outline-none"
-                          />
+                              placeholder={defaultLabel}
+                              className="w-full px-2 py-1 text-[11px] text-center font-medium rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922] focus:outline-none focus:border-[#9a3412] dark:focus:border-[#ea8c55]"
+                            />
+                          ) : (
+                            <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+                              {defaultLabel}
+                            </span>
+                          )}
                         </div>
-                      ))}
+                      );
+                    })}
+                  </div>
+
+                  {/* Live Full Comparison Preview Box (once 2+ images selected) */}
+                  {comparisonItems.length >= 2 && (
+                    <div className="pt-2 border-t border-stone-200/80 dark:border-stone-800 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] text-stone-500 dark:text-stone-400">
+                        <span className="font-semibold text-stone-700 dark:text-stone-300">
+                          Comparison Preview
+                        </span>
+                        <span>Click any circle above to edit</span>
+                      </div>
+                      <ComparisonBlock items={comparisonItems} />
                     </div>
                   )}
                 </div>
@@ -2746,15 +2825,6 @@ export default function InlinePostComposer({
                       needsUpload: true,
                       active: mediaItems.length > 0,
                       onClick: () => mediaInputRef.current?.click(),
-                    },
-                    {
-                      key: 'audio',
-                      label: 'Audio',
-                      ariaLabel: 'Audio',
-                      icon: Music,
-                      needsUpload: true,
-                      active: audioItems.length > 0,
-                      onClick: () => audioInputRef.current?.click(),
                     },
                     {
                       key: 'document',
@@ -3373,6 +3443,44 @@ export default function InlinePostComposer({
               )
             );
             setEditingMediaIdx(null);
+          }}
+        />
+      )}
+
+      {/* COMPARISON IMAGE EDITOR MODAL */}
+      {editingComparisonIdx !== null && comparisonItems[editingComparisonIdx] && (
+        <ImageEditorModal
+          open={true}
+          imageSrc={resolveEditableImageSrc(comparisonItems[editingComparisonIdx].imageUrl)}
+          initialCaption={comparisonItems[editingComparisonIdx].label || ''}
+          onClose={() => setEditingComparisonIdx(null)}
+          onRemove={() => {
+            const targetIdx = editingComparisonIdx;
+            const removedUrl = comparisonItems[targetIdx]?.imageUrl;
+            setComparisonItems((prev) => prev.filter((_, i) => i !== targetIdx));
+            setEditingComparisonIdx(null);
+            if (removedUrl) {
+              void deleteServerFiles([removedUrl]);
+            }
+          }}
+          onSave={async (blob, caption) => {
+            const targetIdx = editingComparisonIdx;
+            const current = comparisonItems[targetIdx];
+            if (!current) return;
+            const ext = blob.type === 'image/jpeg' ? 'jpg' : 'webp';
+            const editedFile = new File([blob], `compare-${targetIdx + 1}-edited.${ext}`, {
+              type: blob.type || 'image/webp',
+            });
+            const uploadedUrl = await uploadImageToR2(editedFile, 'inline', apiFetch);
+            localMediaUrlMapRef.current.set(uploadedUrl, URL.createObjectURL(blob));
+            setComparisonItems((prev) =>
+              prev.map((item, i) =>
+                i === targetIdx
+                  ? { ...item, imageUrl: uploadedUrl, label: caption || item.label }
+                  : item
+              )
+            );
+            setEditingComparisonIdx(null);
           }}
         />
       )}
