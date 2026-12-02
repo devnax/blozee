@@ -126,9 +126,9 @@ export default function TrendingWritersSidebar({
 
   return (
     <aside
-      className={`hidden lg:block lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20 space-y-5 bg-transparent ${className}`}
+      className={`hidden lg:block lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20 space-y-4 bg-transparent ${className}`}
     >
-      <section className="bg-transparent">
+      <section className="p-2 sm:p-3 bg-transparent">
         {writers.length === 0 ? (
           hasLoaded ? (
             <p className="text-xs text-stone-500 dark:text-stone-400">
