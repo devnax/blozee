@@ -42,6 +42,7 @@ import RepostModal from '@/components/RepostModal';
 import ProfileSidebarCard from '@/components/ProfileSidebarCard';
 import SafeImage from '@/components/SafeImage';
 import SharePostMenu from '@/components/SharePostMenu';
+import TrendingWritersSidebar from '@/components/TrendingWritersSidebar';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -660,37 +661,6 @@ export default function PostReaderClient({
                 }
               />
             )}
-
-            {/* Author's Other Posts (Transparent) */}
-            <div className="p-2 sm:p-3 bg-transparent">
-              <h3 className="text-sm font-semibold text-stone-950 dark:text-stone-50 flex items-center gap-2 mb-4">
-                <BookOpen className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55]" />
-                More by {post.authorName}
-              </h3>
-
-              {authorPosts.length === 0 ? (
-                <p className="text-xs text-stone-500 dark:text-stone-400">
-                  No other published essays by this author yet.
-                </p>
-              ) : (
-                <div className="divide-y divide-stone-200/80 dark:divide-stone-800/80">
-                  {authorPosts.map((item) => (
-                    <Link
-                      key={item.id}
-                      href={getPostPath(item)}
-                      className="block py-3 first:pt-0 last:pb-0 group"
-                    >
-                      <p className="text-sm font-medium text-stone-900 dark:text-stone-100 group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55] transition-colors line-clamp-2 leading-snug">
-                        {getCompactPostLabel(item)}
-                      </p>
-                      <p className="text-xs text-stone-500 dark:text-stone-400 mt-1 tabular-nums">
-                        {item.likesCount.toLocaleString()} likes
-                      </p>
-                    </Link>
-                  ))}
-                </div>
-              )}
-            </div>
           </aside>
 
           {/* CENTER COLUMN: Paper 1 (Main Essay) + Paper 2 (Comments) — Only Center Cards Have Bg */}
@@ -887,6 +857,8 @@ export default function PostReaderClient({
                                 href={getPostPath({
                                   id: post.repostedPost.id,
                                   slug: post.repostedPost.slug,
+                                  type: post.repostedPost.type,
+                                  templateType: post.repostedPost.templateType,
                                 })}
                                 className="group block"
                               >
@@ -917,6 +889,7 @@ export default function PostReaderClient({
                             <div className="px-5 pb-5">
                               <PostTemplateRenderer
                                 postId={post.repostedPost.id}
+                                postSlug={post.repostedPost.slug}
                                 postType={normalizePostType(
                                   post.repostedPost.type,
                                   post.repostedPost.templateType
@@ -936,6 +909,8 @@ export default function PostReaderClient({
                               href={getPostPath({
                                 id: post.repostedPost.id,
                                 slug: post.repostedPost.slug,
+                                type: post.repostedPost.type,
+                                templateType: post.repostedPost.templateType,
                               })}
                               className="block aspect-[16/9] border-t border-stone-200 dark:border-stone-800 overflow-hidden"
                             >
@@ -977,6 +952,7 @@ export default function PostReaderClient({
                           <div className="my-4">
                             <PostTemplateRenderer
                               postId={post.id}
+                              postSlug={post.slug}
                               postType={postType}
                               templateType={effectiveTemplateType}
                               templateData={post.templateData}
@@ -1120,6 +1096,8 @@ export default function PostReaderClient({
                   <SharePostMenu
                     postId={post.id}
                     postSlug={post.slug}
+                    postType={post.type}
+                    templateType={post.templateType}
                     title={post.title}
                     compact
                     iconOnly
@@ -1159,85 +1137,8 @@ export default function PostReaderClient({
             </section>
           </main>
 
-          {/* RIGHT COLUMN: Transparent Related Posts */}
-          <aside className="w-full lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20 space-y-5 order-3 bg-transparent">
-            <div className="p-2 sm:p-3 bg-transparent">
-              <h3 className="text-sm font-semibold text-stone-950 dark:text-stone-50 flex items-center gap-2 mb-4">
-                <Sparkles className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55]" />
-                Related Posts
-              </h3>
-
-              {relatedPosts.length === 0 ? (
-                <p className="text-xs text-stone-500 dark:text-stone-400">
-                  More related essays will appear here soon.
-                </p>
-              ) : (
-                <div className="divide-y divide-stone-200/80 dark:divide-stone-800/80">
-                  {relatedPosts.map((item) => {
-                    const authorHref = getUserProfilePath({
-                      id: item.authorId,
-                      username: item.authorUsername,
-                    });
-                    const isSelf = user?.id === item.authorId;
-                    const busy = busyRelatedFollowId === item.authorId;
-                    return (
-                      <div key={item.id} className="py-3.5 first:pt-0 last:pb-0 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <Link
-                            href={authorHref}
-                            className="flex items-center gap-2 min-w-0 flex-1 group/author"
-                          >
-                            <AvatarCircle
-                              name={item.authorName}
-                              photo={item.authorPhoto}
-                              size="sm"
-                            />
-                            <span className="text-xs font-semibold text-stone-800 dark:text-stone-200 group-hover/author:text-[#9a3412] dark:group-hover/author:text-[#ea8c55] truncate transition-colors">
-                              {item.authorName}
-                            </span>
-                          </Link>
-
-                          {!isSelf && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleToggleFollowRelated(item.authorId)}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 disabled:opacity-65 ${
-                                item.authorFollowedByMe
-                                  ? 'border-stone-300 dark:border-stone-700 bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200'
-                                  : 'border-[#9a3412]/35 dark:border-[#ea8c55]/45 text-[#9a3412] dark:text-[#ea8c55] hover:bg-[#9a3412]/5 dark:hover:bg-[#ea8c55]/10'
-                              }`}
-                            >
-                              {busy ? (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              ) : item.authorFollowedByMe ? (
-                                <Check className="w-3 h-3" />
-                              ) : (
-                                <UserPlus className="w-3 h-3" />
-                              )}
-                              <span>
-                                {item.authorFollowedByMe ? 'Following' : 'Follow'}
-                              </span>
-                            </button>
-                          )}
-                        </div>
-
-                        <Link href={getPostPath(item)} className="block group">
-                          <p className="text-sm font-medium text-stone-900 dark:text-stone-100 group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55] transition-colors line-clamp-2 leading-snug">
-                            {getCompactPostLabel(item)}
-                          </p>
-                          <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-1 truncate tabular-nums">
-                            {item.viewsCount.toLocaleString()} views ·{' '}
-                            {item.likesCount.toLocaleString()} likes
-                          </p>
-                        </Link>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </aside>
+          {/* RIGHT COLUMN: Same as Home Right Sidebar */}
+          <TrendingWritersSidebar className="order-3" />
         </div>
       </div>
 

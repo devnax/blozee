@@ -123,7 +123,6 @@ export async function POST(
         authorId: posts.authorId,
         status: posts.status,
         type: posts.type,
-        templateType: posts.templateType,
         title: sql<string>`COALESCE((SELECT pm.meta_value FROM post_metas pm WHERE pm.post_id = ${posts.id} AND pm.meta_key = 'title' LIMIT 1), '')`,
       })
       .from(posts)
@@ -134,7 +133,7 @@ export async function POST(
       return NextResponse.json({ error: 'Job post not found.' }, { status: 404 });
     }
 
-    if (post.type !== 'job' && post.templateType !== 'jobs') {
+    if (post.type !== 'job') {
       return NextResponse.json(
         { error: 'This post is not accepting job applications.' },
         { status: 400 }

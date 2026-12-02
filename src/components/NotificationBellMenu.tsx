@@ -19,7 +19,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { formatRelativeTime } from '@/lib/sanitize';
+import { formatRelativeTime, getPostPath } from '@/lib/sanitize';
 import type { UserNotification } from '@/lib/types';
 import { useApp } from './AppProviders';
 
@@ -311,7 +311,11 @@ export default function NotificationBellMenu({
                     (selectedItem.postSlug || selectedItem.postId) && (
                       <Button asChild size="sm" className="gap-1.5">
                         <Link
-                          href={`/post/${selectedItem.postSlug || selectedItem.postId}`}
+                          href={getPostPath({
+                            id: selectedItem.postId ?? 0,
+                            slug: selectedItem.postSlug,
+                            type: selectedItem.postType,
+                          })}
                           onClick={onClose}
                         >
                           <span>Open Post</span>

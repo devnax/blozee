@@ -15,6 +15,8 @@ export async function GET(request: NextRequest) {
     const initialPostIdParam = Number(
       request.nextUrl.searchParams.get('initialPostId') || '0'
     );
+    const initialPostSlugParam =
+      request.nextUrl.searchParams.get('initialPostSlug')?.trim() || null;
     const limitParam = Number(request.nextUrl.searchParams.get('limit') || '12');
     const offsetParam = Number(request.nextUrl.searchParams.get('offset') || '0');
 
@@ -24,6 +26,7 @@ export async function GET(request: NextRequest) {
         Number.isInteger(initialPostIdParam) && initialPostIdParam > 0
           ? initialPostIdParam
           : null,
+      initialPostSlug: initialPostSlugParam,
       limit: Number.isFinite(limitParam) && limitParam > 0 ? limitParam : 12,
       offset: Number.isFinite(offsetParam) && offsetParam > 0 ? offsetParam : 0,
     });

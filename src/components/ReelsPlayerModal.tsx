@@ -23,13 +23,15 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
 import CommentSection from '@/components/CommentSection';
-import { getPostPath, getUserProfilePath, stripHtmlToText } from '@/lib/sanitize';
+import RepostModal from '@/components/RepostModal';
+import { getPostPath, getReelPath, getUserProfilePath, stripHtmlToText } from '@/lib/sanitize';
 import type { BlogPost } from '@/lib/types';
 
 interface ReelsPlayerModalProps {
   open: boolean;
   initialPostId?: number | null;
-  onClose: () => void;
+  initialPostSlug?: string | null;
+  onClose?: () => void;
 }
 
 function getPrimaryVideoUrl(post: BlogPost): string {
@@ -42,10 +44,23 @@ function getPrimaryVideoUrl(post: BlogPost): string {
 export default function ReelsPlayerModal({
   open,
   initialPostId = null,
+  initialPostSlug = null,
   onClose,
 }: ReelsPlayerModalProps) {
   const router = useRouter();
   const { user, apiFetch, resolveMediaUrl } = useApp();
+
+  const handleClose = useCallback(() => {
+    if (onClose) {
+      onClose();
+      return;
+    }
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push('/');
+    }
+  }, [onClose, router]);
 
   const [filter, setFilter] = useState<'all' | 'following' | 'trending'>('all');
   const [videos, setVideos] = useState<BlogPost[]>([]);
@@ -55,6 +70,7 @@ export default function ReelsPlayerModal({
   const [muted, setMuted] = useState(false);
   const [pausedMap, setPausedMap] = useState<Record<number, boolean>>({});
   const [commentsPostId, setCommentsPostId] = useState<number | null>(null);
+  const [repostTarget, setRepostTarget] = useState<BlogPost | null>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -69,8 +85,12 @@ export default function ReelsPlayerModal({
           limit: '12',
           offset: String(offset),
         });
-        if (offset === 0 && initialPostId) {
-          params.set('initialPostId', String(initialPostId));
+        if (offset === 0) {
+          if (initialPostSlug) {
+            params.set('initialPostSlug', initialPostSlug);
+          } else if (initialPostId) {
+            params.set('initialPostId', String(initialPostId));
+          }
         }
         const res = await apiFetch(`/api/videos/reels?${params.toString()}`);
         if (res.ok) {
@@ -95,7 +115,7 @@ export default function ReelsPlayerModal({
         setLoading(false);
       }
     },
-    [apiFetch, initialPostId]
+    [apiFetch, initialPostId, initialPostSlug]
   );
 
   useEffect(() => {
@@ -145,7 +165,7 @@ export default function ReelsPlayerModal({
         if (commentsPostId !== null) {
           setCommentsPostId(null);
         } else {
-          onClose();
+          handleClose();
         }
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -157,7 +177,7 @@ export default function ReelsPlayerModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeIdx, commentsPostId, onClose, open, scrollToReel]);
+  }, [activeIdx, commentsPostId, handleClose, open, scrollToReel]);
 
   const handleScroll = () => {
     const container = scrollerRef.current;
@@ -209,7 +229,7 @@ export default function ReelsPlayerModal({
   };
 
   const handleShare = async (post: BlogPost) => {
-    const url = `${window.location.origin}${getPostPath(post)}`;
+    const url = `${window.location.origin}${getReelPath(post)}`;
     try {
       await navigator.clipboard.writeText(url);
       setCopiedId(post.id);
@@ -218,6 +238,16 @@ export default function ReelsPlayerModal({
       // ignore
     }
   };
+
+  useEffect(() => {
+    if (!open || videos.length === 0) return;
+    const current = videos[activeIdx];
+    if (!current) return;
+    const targetPath = getReelPath(current);
+    if (window.location.pathname !== targetPath) {
+      window.history.replaceState(null, '', targetPath);
+    }
+  }, [activeIdx, open, videos]);
 
   const activeCommentsPost =
     commentsPostId !== null ? videos.find((v) => v.id === commentsPostId) ?? null : null;
@@ -232,7 +262,7 @@ export default function ReelsPlayerModal({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 bg-black text-white flex flex-col overflow-hidden"
+          className="fixed inset-0 z-[45] bg-black text-white flex flex-col overflow-hidden"
         >
           {/* Top Bar: Following / Trending / All + Close */}
           <div className="absolute top-0 inset-x-0 z-30 flex items-center justify-between px-4 sm:px-6 py-3.5 bg-gradient-to-b from-black/80 via-black/40 to-transparent pointer-events-none">
@@ -285,7 +315,7 @@ export default function ReelsPlayerModal({
               </button>
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleClose}
                 aria-label="Close reels"
                 className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 inline-flex items-center justify-center"
               >
@@ -495,14 +525,47 @@ export default function ReelsPlayerModal({
                             </span>
                           </button>
 
-                          <div className="flex flex-col items-center gap-1">
-                            <span className="w-11 h-11 rounded-full bg-black/45 border border-white/20 backdrop-blur-md flex items-center justify-center text-white/85">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!user) {
+                                router.push('/auth?mode=login');
+                                return;
+                              }
+                              const rootAuthorId = post.repostedPost
+                                ? post.repostedPost.authorId
+                                : post.authorId;
+                              if (user.id === rootAuthorId) return;
+                              setRepostTarget(post);
+                            }}
+                            disabled={
+                              user?.id ===
+                              (post.repostedPost ? post.repostedPost.authorId : post.authorId)
+                            }
+                            className="flex flex-col items-center gap-1 disabled:opacity-50"
+                            aria-label="Repost reel"
+                            title={
+                              user?.id ===
+                              (post.repostedPost ? post.repostedPost.authorId : post.authorId)
+                                ? 'Cannot repost your own post'
+                                : post.repostedByMe
+                                  ? 'Manage repost'
+                                  : 'Repost to feed'
+                            }
+                          >
+                            <span
+                              className={`w-11 h-11 rounded-full backdrop-blur-md flex items-center justify-center border ${
+                                post.repostedByMe
+                                  ? 'bg-[#9a3412] border-[#ea8c55] text-white'
+                                  : 'bg-black/45 border-white/20 text-white hover:bg-black/70'
+                              }`}
+                            >
                               <Repeat2 className="w-5 h-5" />
                             </span>
                             <span className="text-[11px] font-semibold tabular-nums">
                               {post.repostsCount.toLocaleString()}
                             </span>
-                          </div>
+                          </button>
 
                           <button
                             type="button"
@@ -564,6 +627,25 @@ export default function ReelsPlayerModal({
               </div>
             )}
           </div>
+
+          <RepostModal
+            open={Boolean(repostTarget)}
+            post={repostTarget}
+            onClose={() => setRepostTarget(null)}
+            onSuccess={({ reposted, repostsCount, rootPostId }) => {
+              setVideos((prev) =>
+                prev.map((item) => {
+                  if (item.id === rootPostId) {
+                    return { ...item, repostedByMe: reposted, repostsCount };
+                  }
+                  if (item.repostedPost && item.repostedPost.id === rootPostId) {
+                    return { ...item, repostedByMe: reposted };
+                  }
+                  return item;
+                })
+              );
+            }}
+          />
         </motion.div>
       )}
     </AnimatePresence>

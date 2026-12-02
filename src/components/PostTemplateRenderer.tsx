@@ -70,6 +70,7 @@ import type {
 
 interface PostTemplateRendererProps {
   postId: number;
+  postSlug?: string;
   postType?: PostType;
   templateType?: PostTemplateType;
   templateData?: PostTemplateData;
@@ -1041,12 +1042,14 @@ export function ProductCarouselBlock({
 
 function MediaGalleryBlock({
   postId,
+  postSlug,
   media,
   layout = 'grid',
   interactive,
   onExpandImage,
 }: {
   postId?: number;
+  postSlug?: string;
   media: PostMediaItem[];
   layout?: PostMediaLayout;
   interactive: boolean;
@@ -1083,6 +1086,7 @@ function MediaGalleryBlock({
             src={active.url}
             caption={active.caption}
             postId={postId}
+            postSlug={postSlug}
             fullWidthOnMobile
           />
         ) : (
@@ -1200,6 +1204,7 @@ function MediaGalleryBlock({
               src={item.url}
               caption={item.caption}
               postId={postId}
+              postSlug={postSlug}
               fullWidthOnMobile={media.length === 1 || layout === 'stack'}
               className={media.length > 1 && layout !== 'stack' ? 'h-full' : ''}
             />
@@ -1268,6 +1273,7 @@ function MediaGalleryBlock({
 
 export default function PostTemplateRenderer({
   postId,
+  postSlug,
   postType,
   templateType = 'text',
   templateData = {},
@@ -1700,6 +1706,7 @@ export default function PostTemplateRenderer({
               ) && (
                 <PostTemplateRenderer
                   postId={postId}
+                  postSlug={postSlug}
                   templateType={overview.templateType ?? 'post'}
                   templateData={overview.templateData}
                   pollResults={pollResults}
@@ -1819,6 +1826,7 @@ export default function PostTemplateRenderer({
                                       ) && (
                                         <PostTemplateRenderer
                                           postId={postId}
+                                          postSlug={postSlug}
                                           templateType={topic.templateType}
                                           templateData={topic.templateData}
                                           compact
@@ -2068,6 +2076,7 @@ export default function PostTemplateRenderer({
       {media.length > 0 && (
         <MediaGalleryBlock
           postId={postId}
+          postSlug={postSlug}
           media={media}
           layout={templateData.mediaLayout}
           interactive={interactive}

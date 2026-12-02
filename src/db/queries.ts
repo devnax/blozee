@@ -127,8 +127,8 @@ interface CachedDefaultFeedBase {
 const PUBLIC_CACHE_TTL_MS = 25_000;
 
 declare global {
-  var _userExtendedColsEnsured: boolean | undefined;
-  var _userExtendedColsPromise: Promise<void> | undefined;
+  var _userExtendedColsV3Ensured: boolean | undefined;
+  var _userExtendedColsV3Promise: Promise<void> | undefined;
   var _categoryCountsCache: { expiresAt: number; data: Record<string, number> } | undefined;
   var _trendingPostsCache: { expiresAt: number; limit: number; data: BlogPost[] } | undefined;
   var _defaultFeedCache: CachedDefaultFeedBase | undefined;
@@ -150,11 +150,11 @@ export function invalidatePublicPostCaches() {
 }
 
 async function ensureUserExtendedColumns() {
-  if (global._userExtendedColsEnsured) return;
-  if (global._userExtendedColsPromise) {
-    return global._userExtendedColsPromise;
+  if (global._userExtendedColsV3Ensured) return;
+  if (global._userExtendedColsV3Promise) {
+    return global._userExtendedColsV3Promise;
   }
-  global._userExtendedColsPromise = (async () => {
+  global._userExtendedColsV3Promise = (async () => {
     try {
       await db.execute(sql`
         ALTER TABLE users
@@ -170,8 +170,7 @@ async function ensureUserExtendedColumns() {
           ADD COLUMN IF NOT EXISTS slug text NOT NULL DEFAULT '',
           ADD COLUMN IF NOT EXISTS visibility text NOT NULL DEFAULT 'public',
           ADD COLUMN IF NOT EXISTS scheduled_at timestamp,
-          ADD COLUMN IF NOT EXISTS type text NOT NULL DEFAULT 'feed',
-          ADD COLUMN IF NOT EXISTS template_type text NOT NULL DEFAULT 'text';
+          ADD COLUMN IF NOT EXISTS type text NOT NULL DEFAULT 'feed';
         CREATE INDEX IF NOT EXISTS posts_status_published_at_idx ON posts (status, published_at DESC);
         CREATE TABLE IF NOT EXISTS post_counts (
           post_id integer PRIMARY KEY NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
@@ -300,7 +299,6 @@ async function ensureUserExtendedColumns() {
           lesson_id integer NOT NULL REFERENCES course_lessons(id) ON DELETE CASCADE,
           title text NOT NULL,
           content_html text DEFAULT '' NOT NULL,
-          template_type text DEFAULT 'post' NOT NULL,
           template_data jsonb DEFAULT '{}'::jsonb NOT NULL,
           position integer DEFAULT 0 NOT NULL,
           created_at timestamp DEFAULT now() NOT NULL
@@ -421,6 +419,50 @@ async function ensureUserExtendedColumns() {
             SELECT id, 'content_type', content_type FROM posts WHERE COALESCE(content_type, '') = 'markdown'
             ON CONFLICT (post_id, meta_key) DO NOTHING;
           END IF;
+
+          -- Ensure any pre-migration legacy columns on posts accept NULL and have safe defaults until dropped
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'posts' AND column_name = 'title') THEN
+            ALTER TABLE posts ALTER COLUMN title DROP NOT NULL, ALTER COLUMN title SET DEFAULT '';
+          END IF;
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'posts' AND column_name = 'subtitle') THEN
+            ALTER TABLE posts ALTER COLUMN subtitle DROP NOT NULL, ALTER COLUMN subtitle SET DEFAULT '';
+          END IF;
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'posts' AND column_name = 'excerpt') THEN
+            ALTER TABLE posts ALTER COLUMN excerpt DROP NOT NULL, ALTER COLUMN excerpt SET DEFAULT '';
+          END IF;
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'posts' AND column_name = 'cover_image') THEN
+            ALTER TABLE posts ALTER COLUMN cover_image DROP NOT NULL, ALTER COLUMN cover_image SET DEFAULT '';
+          END IF;
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'posts' AND column_name = 'category') THEN
+            ALTER TABLE posts ALTER COLUMN category DROP NOT NULL, ALTER COLUMN category SET DEFAULT '';
+          END IF;
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'posts' AND column_name = 'content_type') THEN
+            ALTER TABLE posts ALTER COLUMN content_type DROP NOT NULL, ALTER COLUMN content_type SET DEFAULT 'text';
+          END IF;
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'posts' AND column_name = 'reading_time_minutes') THEN
+            ALTER TABLE posts ALTER COLUMN reading_time_minutes DROP NOT NULL, ALTER COLUMN reading_time_minutes SET DEFAULT 0;
+          END IF;
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'posts' AND column_name = 'views_count') THEN
+            ALTER TABLE posts ALTER COLUMN views_count DROP NOT NULL, ALTER COLUMN views_count SET DEFAULT 0;
+          END IF;
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'posts' AND column_name = 'likes_count') THEN
+            ALTER TABLE posts ALTER COLUMN likes_count DROP NOT NULL, ALTER COLUMN likes_count SET DEFAULT 0;
+          END IF;
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'posts' AND column_name = 'comments_count') THEN
+            ALTER TABLE posts ALTER COLUMN comments_count DROP NOT NULL, ALTER COLUMN comments_count SET DEFAULT 0;
+          END IF;
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'posts' AND column_name = 'reposts_count') THEN
+            ALTER TABLE posts ALTER COLUMN reposts_count DROP NOT NULL, ALTER COLUMN reposts_count SET DEFAULT 0;
+          END IF;
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'posts' AND column_name = 'allowed_user_ids') THEN
+            ALTER TABLE posts ALTER COLUMN allowed_user_ids DROP NOT NULL, ALTER COLUMN allowed_user_ids SET DEFAULT '[]'::jsonb;
+          END IF;
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'posts' AND column_name = 'template_type') THEN
+            ALTER TABLE posts ALTER COLUMN template_type DROP NOT NULL, ALTER COLUMN template_type SET DEFAULT 'text';
+          END IF;
+          IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'course_topics' AND column_name = 'template_type') THEN
+            ALTER TABLE course_topics ALTER COLUMN template_type DROP NOT NULL, ALTER COLUMN template_type SET DEFAULT 'post';
+          END IF;
         END $$;
       `);
 
@@ -485,16 +527,16 @@ async function ensureUserExtendedColumns() {
         CREATE UNIQUE INDEX IF NOT EXISTS posts_slug_unique_idx ON posts (slug) WHERE slug <> '';
         CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_unique_idx ON users (LOWER(username)) WHERE username <> '';
       `);
-      global._userExtendedColsEnsured = true;
+      global._userExtendedColsV3Ensured = true;
     } catch (error) {
       console.warn('Skipping automatic schema check:', error);
-      global._userExtendedColsEnsured = true;
+      global._userExtendedColsV3Ensured = true;
     } finally {
-      global._userExtendedColsPromise = undefined;
+      global._userExtendedColsV3Promise = undefined;
     }
   })();
 
-  return global._userExtendedColsPromise;
+  return global._userExtendedColsV3Promise;
 }
 
 export async function findUserByEmail(email: string) {
@@ -897,16 +939,30 @@ const authorPublicSelection = {
   bio: users.bio,
 };
 
+function inferTemplateTypeFromData(
+  postType: PostType,
+  data?: PostTemplateData | null
+): PostTemplateType {
+  if (postType === 'course') return 'course';
+  if (postType === 'job' || data?.job?.jobTitle) return 'jobs';
+  if (postType === 'product' || (data?.products?.length ?? 0) > 0) return 'product';
+  if (postType === 'article') return 'article';
+  if ((data?.slides?.length ?? 0) > 0) return 'carousel';
+  if ((data?.images?.length ?? 0) > 0) return 'gallery';
+  if (data?.quoteText) return 'quote';
+  if ((data?.pollOptions?.length ?? 0) >= 2 && !(data?.media?.length)) return 'poll';
+  return 'post';
+}
+
 const postCardSelection = {
   id: posts.id,
   authorId: posts.authorId,
   slug: posts.slug,
-  content: sql<string>`CASE WHEN ${posts.type} IN ('feed', 'article') OR ${posts.templateType} IN ('post', 'text', 'article') THEN ${posts.content} ELSE '' END`,
+  content: sql<string>`CASE WHEN ${posts.type} IN ('feed', 'article') THEN ${posts.content} ELSE '' END`,
   status: posts.status,
   visibility: posts.visibility,
   scheduledAt: posts.scheduledAt,
   type: posts.type,
-  templateType: posts.templateType,
   publishedAt: posts.publishedAt,
   createdAt: posts.createdAt,
   updatedAt: posts.updatedAt,
@@ -921,7 +977,6 @@ const sidebarPostSelection = {
   visibility: posts.visibility,
   scheduledAt: posts.scheduledAt,
   type: posts.type,
-  templateType: posts.templateType,
   publishedAt: posts.publishedAt,
   createdAt: posts.createdAt,
   updatedAt: posts.updatedAt,
@@ -974,8 +1029,8 @@ function mapPostRow(
   repostedSet?: Set<number>,
   repostedAt?: string
 ): BlogPost {
-  const templateType = normalizeTemplateType(row.post.templateType);
-  const postType = normalizePostType(row.post.type, templateType);
+  const postType = normalizePostType(row.post.type);
+  const templateType = inferTemplateTypeFromData(postType);
   return {
     id: row.post.id,
     slug: row.post.slug || String(row.post.id),
@@ -1536,6 +1591,7 @@ async function attachNormalizedPostData(mappedPosts: BlogPost[]): Promise<BlogPo
       enrollmentsCount: Number(agg.enrollments_count ?? 0),
       tags: agg.tags ?? [],
       mentions: agg.mentions ?? [],
+      templateType: inferTemplateTypeFromData(p.type ?? 'feed', td),
       templateData: td,
     };
   });
@@ -1590,7 +1646,7 @@ async function attachRepostedAndPollData(
           category: orig.category,
           tags: orig.tags,
           type: orig.type,
-          templateType: orig.templateType || 'post',
+          templateType: orig.templateType || inferTemplateTypeFromData(orig.type ?? 'feed', orig.templateData),
           templateData: orig.templateData || {},
           courseLessons: orig.courseLessons,
           publishedAt: orig.publishedAt,
@@ -3149,7 +3205,6 @@ export async function togglePostRepost(
           status: 'published',
           visibility: 'public',
           type: 'feed',
-          templateType: 'text',
           publishedAt: new Date(),
         })
         .returning({ id: posts.id });
@@ -3257,7 +3312,6 @@ export async function voteOnPostPoll(
     .select({
       id: posts.id,
       status: posts.status,
-      templateType: posts.templateType,
     })
     .from(posts)
     .where(and(eq(posts.id, postId), eq(posts.status, 'published')))
@@ -3490,7 +3544,6 @@ export async function createBlogPost(input: {
           visibility,
           scheduledAt,
           type: postType,
-          templateType,
           publishedAt: scheduledAt ?? new Date(),
         })
         .returning();
@@ -3547,7 +3600,6 @@ export async function createBlogPost(input: {
                 lessonId: createdLesson.id,
                 title: topicTitle,
                 contentHtml: topicHtml,
-                templateType: topicTemplateType,
                 templateData: topicTemplateData,
                 position: tIdx,
               });
@@ -3613,16 +3665,19 @@ export async function updateBlogPost(
           ? existing.slug
           : await generateUniqueSlug(input.title.trim() || 'post', postId);
 
+    const existingTemplateType = inferTemplateTypeFromData(
+      normalizePostType(existing.type)
+    );
     const templateType =
       input.templateType !== undefined
         ? normalizeTemplateType(input.templateType)
-        : normalizeTemplateType(existing.templateType);
+        : existingTemplateType;
     const postType =
       input.type !== undefined
         ? normalizePostType(input.type, templateType)
         : input.templateType !== undefined
           ? normalizePostType(undefined, templateType)
-          : normalizePostType(existing.type, templateType);
+          : normalizePostType(existing.type);
     const templateData =
       input.templateData !== undefined
         ? sanitizeTemplateData(templateType, input.templateData)
@@ -3689,7 +3744,6 @@ export async function updateBlogPost(
           visibility,
           scheduledAt,
           type: postType,
-          templateType,
           publishedAt:
             existing.status === 'draft' && input.status === 'published'
               ? scheduledAt ?? new Date()
@@ -3751,7 +3805,6 @@ export async function updateBlogPost(
                 lessonId: createdLesson.id,
                 title: topicTitle,
                 contentHtml: topicHtml,
-                templateType: topicTemplateType,
                 templateData: topicTemplateData,
                 position: tIdx,
               });
@@ -4678,7 +4731,6 @@ export async function seedStarterPostsForAuthor(authorId: number): Promise<numbe
             content: item.contentHtml,
             status: 'published',
             visibility: 'public',
-            templateType: 'article',
             publishedAt: pubDate,
           })
           .returning();
@@ -5881,15 +5933,16 @@ async function attachCourseLessonsToPosts(mappedPosts: BlogPost[]): Promise<Blog
   const topicsByLesson = new Map<number, CourseLessonItem['topics']>();
   for (const t of topicRows) {
     const arr = topicsByLesson.get(t.lessonId) ?? [];
+    const tData =
+      t.templateData && typeof t.templateData === 'object'
+        ? (t.templateData as PostTemplateData)
+        : {};
     arr.push({
       id: t.id,
       title: t.title,
       contentHtml: t.contentHtml,
-      templateType: normalizeTemplateType(t.templateType),
-      templateData:
-        t.templateData && typeof t.templateData === 'object'
-          ? (t.templateData as PostTemplateData)
-          : {},
+      templateType: inferTemplateTypeFromData('feed', tData),
+      templateData: tData,
       position: t.position,
     });
     topicsByLesson.set(t.lessonId, arr);
@@ -6076,7 +6129,6 @@ export async function toggleCourseEnrollment(
         id: posts.id,
         authorId: posts.authorId,
         type: posts.type,
-        templateType: posts.templateType,
         status: posts.status,
       })
       .from(posts)
@@ -6195,7 +6247,7 @@ export async function listUserCourses(userId: number): Promise<{
         .where(
           and(
             eq(posts.authorId, userId),
-            or(eq(posts.type, 'course'), eq(posts.templateType, 'course'))
+            eq(posts.type, 'course')
           )
         )
         .orderBy(desc(posts.updatedAt)),
@@ -6229,11 +6281,27 @@ export async function listUserCourses(userId: number): Promise<{
   }
 }
 
+export async function getPostSlugById(postId: number): Promise<string | null> {
+  if (!Number.isInteger(postId) || postId <= 0) return null;
+  try {
+    const [row] = await db
+      .select({ slug: posts.slug })
+      .from(posts)
+      .where(eq(posts.id, postId))
+      .limit(1);
+    return row?.slug?.trim() || null;
+  } catch (error) {
+    console.error('Database query failed (getPostSlugById):', error);
+    return null;
+  }
+}
+
 export async function listReelsVideos(
   viewerId: number | null,
   options?: {
     filter?: 'all' | 'following' | 'trending';
     initialPostId?: number | null;
+    initialPostSlug?: string | null;
     limit?: number;
     offset?: number;
   }
@@ -6243,7 +6311,22 @@ export async function listReelsVideos(
     const filter = options?.filter ?? 'all';
     const safeLimit = Math.min(Math.max(Number(options?.limit ?? 12), 1), 30);
     const safeOffset = Math.max(Number(options?.offset ?? 0), 0);
-    const initialPostId = options?.initialPostId ?? null;
+    let initialPostId = options?.initialPostId ?? null;
+    if (!initialPostId && options?.initialPostSlug) {
+      const normalizedSlug = options.initialPostSlug.trim();
+      if (/^\d+$/.test(normalizedSlug)) {
+        initialPostId = Number(normalizedSlug);
+      } else if (normalizedSlug) {
+        const [matchedPost] = await db
+          .select({ id: posts.id })
+          .from(posts)
+          .where(eq(posts.slug, normalizedSlug))
+          .limit(1);
+        if (matchedPost) {
+          initialPostId = matchedPost.id;
+        }
+      }
+    }
 
     const followedAuthorIds: number[] = [];
     if (viewerId) {

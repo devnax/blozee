@@ -203,7 +203,7 @@ export default function PostEditorView({ existingPost }: PostEditorViewProps) {
 
       router.push(
         targetStatus === 'published'
-          ? `/post/${data.post.slug || data.post.id}`
+          ? `/article/${data.post.slug || data.post.id}`
           : '/profile'
       );
       router.refresh();

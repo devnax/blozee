@@ -41,6 +41,7 @@ interface AmbientMediaFrameProps {
   fallbackLabel?: string;
   caption?: string;
   postId?: number;
+  postSlug?: string;
   enableReels?: boolean;
   fullWidthOnMobile?: boolean;
   className?: string;
@@ -53,7 +54,8 @@ export default function AmbientMediaFrame({
   fallbackLabel,
   caption,
   postId,
-  enableReels = Boolean(postId),
+  postSlug,
+  enableReels = Boolean(postSlug || postId),
   fullWidthOnMobile = false,
   className = '',
 }: AmbientMediaFrameProps) {
@@ -118,6 +120,7 @@ export default function AmbientMediaFrame({
         <EditorialVideoPlayer
           src={resolvedSrc}
           postId={postId}
+          postSlug={postSlug}
           enableReels={enableReels}
           onVideoLoadedData={handleVideoLoadedData}
           className="relative z-10 w-full"

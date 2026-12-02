@@ -4,7 +4,6 @@ import {
   BarChart3,
   Bell,
   Bookmark,
-  Check,
   CheckCircle2,
   FileEdit,
   Heart,
@@ -571,22 +570,9 @@ export default function HomeFeedClient({
           )}
         </main>
 
-        {/* RIGHT STICKY SIDEBAR: Trending Writers with Follow Buttons */}
+        {/* RIGHT STICKY SIDEBAR: Writers with Follow Buttons */}
         <aside className="hidden lg:block lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20 space-y-4 bg-transparent">
           <div className="p-2 sm:p-3 bg-transparent">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-sm font-semibold text-stone-950 dark:text-stone-50 flex items-center gap-2">
-                <Users className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55]" />
-                Trending Writers
-              </h2>
-              <Link
-                href="/connections"
-                className="text-xs font-medium text-[#9a3412] dark:text-[#ea8c55] hover:underline"
-              >
-                Explore
-              </Link>
-            </div>
-
             {writers.length === 0 ? (
               <p className="text-xs text-stone-500 dark:text-stone-400">
                 Active writers will appear here soon.
@@ -638,32 +624,23 @@ export default function HomeFeedClient({
                               @{writer.username}
                             </p>
                           ) : null}
-                          <p className="text-[11px] text-stone-400 dark:text-stone-500 mt-0.5 tabular-nums">
-                            {writer.followersCount.toLocaleString()} followers ·{' '}
-                            {writer.postsCount} posts
-                          </p>
                         </div>
                       </div>
 
-                      {!isSelf && (
+                      {!isSelf && !writer.followedByMe && (
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleToggleFollowAuthor(writer.id)}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 disabled:opacity-65 ${
-                            writer.followedByMe
-                              ? 'border-stone-300 dark:border-stone-700 bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200'
-                              : 'border-[#9a3412]/35 dark:border-[#ea8c55]/45 text-[#9a3412] dark:text-[#ea8c55] hover:bg-[#9a3412]/5 dark:hover:bg-[#ea8c55]/10'
-                          }`}
+                          aria-label={`Follow ${writer.displayName}`}
+                          title="Follow"
+                          className="w-8 h-8 inline-flex items-center justify-center rounded-full border border-[#9a3412]/35 dark:border-[#ea8c55]/45 text-[#9a3412] dark:text-[#ea8c55] hover:bg-[#9a3412]/10 dark:hover:bg-[#ea8c55]/15 transition-colors shrink-0 disabled:opacity-65"
                         >
                           {busy ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : writer.followedByMe ? (
-                            <Check className="w-3.5 h-3.5" />
+                            <Loader2 className="w-4 h-4 animate-spin" />
                           ) : (
-                            <UserPlus className="w-3.5 h-3.5" />
+                            <UserPlus className="w-4 h-4" />
                           )}
-                          <span>{writer.followedByMe ? 'Following' : 'Follow'}</span>
                         </button>
                       )}
                     </div>

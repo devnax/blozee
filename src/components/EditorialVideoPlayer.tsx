@@ -8,13 +8,16 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
 import ReelsPlayerModal from '@/components/ReelsPlayerModal';
+import { getReelPath } from '@/lib/sanitize';
 
 interface EditorialVideoPlayerProps {
   src: string;
   postId?: number;
+  postSlug?: string;
   enableReels?: boolean;
   className?: string;
   videoClassName?: string;
@@ -37,7 +40,8 @@ function formatVideoTime(seconds: number): string {
 export default function EditorialVideoPlayer({
   src,
   postId,
-  enableReels = Boolean(postId),
+  postSlug,
+  enableReels = Boolean(postSlug || postId),
   className = '',
   videoClassName = 'w-full h-auto max-h-[512px] sm:max-h-[580px] object-contain',
   defaultMuted = false,
@@ -45,6 +49,7 @@ export default function EditorialVideoPlayer({
   compact = false,
   onVideoLoadedData,
 }: EditorialVideoPlayerProps) {
+  const router = useRouter();
   const { resolveMediaUrl } = useApp();
   const resolvedSrc =
     src.startsWith('blob:') || src.startsWith('data:') ? src : resolveMediaUrl(src);
@@ -192,7 +197,10 @@ export default function EditorialVideoPlayer({
       ref={containerRef}
       onClick={(e) => {
         e.stopPropagation();
-        if (enableReels) {
+        if (enableReels && (postSlug || postId)) {
+          videoRef.current?.pause();
+          router.push(getReelPath({ id: postId ?? 0, slug: postSlug }));
+        } else if (enableReels) {
           videoRef.current?.pause();
           setReelsOpen(true);
         } else {
@@ -349,6 +357,7 @@ export default function EditorialVideoPlayer({
       <ReelsPlayerModal
         open={reelsOpen}
         initialPostId={postId}
+        initialPostSlug={postSlug}
         onClose={() => setReelsOpen(false)}
       />
     )}

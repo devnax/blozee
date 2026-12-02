@@ -2,6 +2,7 @@ import type { MetadataRoute } from 'next';
 import { desc, eq } from 'drizzle-orm';
 import { db } from '@/db/index.ts';
 import { posts } from '@/db/schema.ts';
+import { getPostPath } from '@/lib/sanitize';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,6 +53,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       .select({
         id: posts.id,
         slug: posts.slug,
+        type: posts.type,
         updatedAt: posts.updatedAt,
         publishedAt: posts.publishedAt,
       })
@@ -61,7 +63,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       .limit(5000);
 
     const postEntries: MetadataRoute.Sitemap = publishedPosts.map((post) => ({
-      url: `${siteUrl}/post/${post.slug || post.id}`,
+      url: `${siteUrl}${getPostPath(post)}`,
       lastModified: post.updatedAt || post.publishedAt || now,
       changeFrequency: 'weekly',
       priority: 0.7,

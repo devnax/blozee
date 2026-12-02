@@ -15,7 +15,7 @@ import LeftNavSidebar from '@/components/LeftNavSidebar';
 import TrendingWritersSidebar from '@/components/TrendingWritersSidebar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { formatRelativeTime } from '@/lib/sanitize';
+import { formatRelativeTime, getPostPath } from '@/lib/sanitize';
 import type { UserJobApplicationItem } from '@/lib/types';
 
 export default function UserAppliedJobsPage() {
@@ -121,7 +121,7 @@ export default function UserAppliedJobsPage() {
                   app.post.templateData?.job?.location?.trim() ||
                   app.post.templateData?.job?.workMode ||
                   '';
-                const postSlug = app.post.slug || String(app.post.id);
+                const postPath = getPostPath(app.post);
 
                 return (
                 <div
@@ -131,7 +131,7 @@ export default function UserAppliedJobsPage() {
                   <div className="flex items-start justify-between gap-3 flex-wrap">
                     <div className="min-w-0 space-y-1">
                       <Link
-                        href={`/post/${postSlug}`}
+                        href={postPath}
                         className="text-base font-bold text-stone-950 dark:text-stone-50 hover:text-[#9a3412] dark:hover:text-[#ea8c55] inline-flex items-center gap-1"
                       >
                         <span>{jobTitle}</span>

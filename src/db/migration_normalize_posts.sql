@@ -178,6 +178,10 @@ ALTER TABLE posts
   DROP COLUMN IF EXISTS likes_count,
   DROP COLUMN IF EXISTS comments_count,
   DROP COLUMN IF EXISTS reposts_count,
-  DROP COLUMN IF EXISTS allowed_user_ids;
+  DROP COLUMN IF EXISTS allowed_user_ids,
+  DROP COLUMN IF EXISTS template_type;
+
+ALTER TABLE course_topics
+  DROP COLUMN IF EXISTS template_type;
 
 COMMIT;

@@ -265,11 +265,29 @@ export function slugifyTitle(title: string): string {
 }
 
 export function getPostPath(
-  post: { id: number; slug?: string | null },
+  post: {
+    id: number;
+    slug?: string | null;
+    type?: string | null;
+    templateType?: string | null;
+  },
   hash?: string
 ): string {
+  const typeSegment = normalizePostType(
+    post.type ?? undefined,
+    (post.templateType as PostTemplateType | undefined) ?? undefined
+  );
   const segment = post.slug && post.slug.trim() ? post.slug.trim() : String(post.id);
-  return hash ? `/post/${segment}#${hash}` : `/post/${segment}`;
+  const base = `/${typeSegment}/${segment}`;
+  return hash ? `${base}#${hash}` : base;
+}
+
+export function getReelPath(post: {
+  id: number;
+  slug?: string | null;
+}): string {
+  const segment = post.slug && post.slug.trim() ? post.slug.trim() : String(post.id);
+  return `/reels/${encodeURIComponent(segment)}`;
 }
 
 export const USERNAME_REGEX = /^[a-z0-9][a-z0-9_-]{2,29}$/;

@@ -461,84 +461,124 @@ function SearchPopoverContent({
   return (
     <AnimatePresence>
       {open && (
-        <motion.div
+        <div
           role="dialog"
+          aria-modal="true"
           aria-label="Search posts"
-          initial={{ opacity: 0, y: -4 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -4 }}
-          transition={{ duration: 0.14 }}
-          className="fixed md:absolute left-1/2 -translate-x-1/2 top-12 md:top-full mt-0 w-[calc(100vw-1rem)] max-w-lg rounded-b-2xl rounded-t-none border border-t-0 border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161922] shadow-2xl overflow-hidden z-50"
+          className="fixed inset-0 z-50 flex justify-end"
         >
-          {/* Top Searchbar */}
-          <form
-            onSubmit={handleSubmit}
-            role="search"
-            className="p-3 border-b border-stone-200/80 dark:border-stone-800"
+          {/* Backdrop */}
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={onClose}
+            className="fixed inset-0 bg-black/45 backdrop-blur-[2px]"
+          />
+
+          {/* Right Slide-Over Search Drawer */}
+          <motion.aside
+            initial={{ x: '100%' }}
+            animate={{ x: 0 }}
+            exit={{ x: '100%' }}
+            transition={{ type: 'spring', stiffness: 360, damping: 34 }}
+            className="relative z-10 w-full max-w-md h-full bg-white dark:bg-[#161922] border-l border-stone-200 dark:border-stone-800 shadow-2xl flex flex-col"
           >
-            <div className="relative flex items-center">
-              <Search className="w-4 h-4 text-stone-500 absolute left-3.5 pointer-events-none" strokeWidth={2.5} />
-              <input
-                ref={inputRef}
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search posts, topics, or writers..."
-                aria-label="Search posts, topics, or writers"
-                className="w-full pl-9 pr-9 py-2 text-sm rounded-full border border-stone-200 dark:border-stone-700/80 bg-[#f0f2f5]/70 dark:bg-[#0d0f14]/80 text-stone-900 dark:text-stone-100 placeholder:text-stone-500 dark:placeholder:text-stone-400 focus:outline-none focus:border-[#9a3412] dark:focus:border-[#ea8c55] transition-colors"
-              />
-              {query ? (
-                <button
+            {/* Header matching Notification drawer */}
+            <div className="px-4 py-3.5 border-b border-stone-200 dark:border-stone-800 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2">
+                <Search className="w-4 h-4 text-[#9a3412] dark:text-[#ea8c55]" strokeWidth={2.5} />
+                <h2 className="text-base font-bold text-stone-950 dark:text-stone-50">
+                  Search
+                </h2>
+              </div>
+
+              <div className="flex items-center gap-1">
+                {!trimmedQuery && activities.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => void handleClearAllActivities()}
+                    className="h-7 px-2 text-xs text-stone-500 hover:text-red-600 dark:text-stone-400 dark:hover:text-red-400"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clear all</span>
+                  </Button>
+                )}
+                <Button
                   type="button"
-                  onClick={() => {
-                    setQuery('');
-                    inputRef.current?.focus();
-                  }}
-                  aria-label="Clear search"
-                  className="absolute right-3 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              ) : (
-                <button
-                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
                   onClick={onClose}
                   aria-label="Close search"
-                  className="absolute right-3 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"
+                  className="size-8 text-stone-500 dark:text-stone-400"
                 >
                   <X className="w-4 h-4" />
-                </button>
-              )}
+                </Button>
+              </div>
             </div>
-          </form>
 
-          {/* Bottom Result List OR User Past Activity History */}
-          <div className="max-h-96 overflow-y-auto p-2">
-            {trimmedQuery ? (
-              <>
-                <div className="px-2.5 py-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                  <span>Matching Results</span>
-                  {loading && (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#9a3412] dark:text-[#ea8c55]" />
-                  )}
-                </div>
+            {/* Search Input Bar */}
+            <form
+              onSubmit={handleSubmit}
+              role="search"
+              className="px-4 py-3 border-b border-stone-200/80 dark:border-stone-800 shrink-0"
+            >
+              <div className="relative flex items-center">
+                <Search className="w-4 h-4 text-stone-500 absolute left-3.5 pointer-events-none" strokeWidth={2.5} />
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search posts, topics, or writers..."
+                  aria-label="Search posts, topics, or writers"
+                  className="w-full pl-9 pr-9 py-2 text-sm rounded-full border border-stone-200 dark:border-stone-700/80 bg-[#f0f2f5]/70 dark:bg-[#0d0f14]/80 text-stone-900 dark:text-stone-100 placeholder:text-stone-500 dark:placeholder:text-stone-400 focus:outline-none focus:border-[#9a3412] dark:focus:border-[#ea8c55] transition-colors"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery('');
+                      inputRef.current?.focus();
+                    }}
+                    aria-label="Clear search"
+                    className="absolute right-3 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </form>
 
-                {loading && results.length === 0 ? (
-                  <div className="p-2 space-y-2">
-                    {[1, 2, 3].map((i) => (
-                      <div
-                        key={i}
-                        className="h-14 rounded-xl bg-stone-100 dark:bg-stone-800/70 animate-pulse"
-                      />
-                    ))}
+            {/* Drawer Body: Matching Results OR Recent Searches */}
+            <div className="flex-1 overflow-y-auto divide-y divide-stone-100 dark:divide-stone-800/80">
+              {trimmedQuery ? (
+                <>
+                  <div className="px-4 py-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 bg-stone-50/60 dark:bg-[#101216]/60">
+                    <span>Matching Results</span>
+                    {loading && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#9a3412] dark:text-[#ea8c55]" />
+                    )}
                   </div>
-                ) : results.length === 0 ? (
-                  <div className="py-8 px-4 text-center text-sm text-stone-500 dark:text-stone-400">
-                    No matching posts found for “{trimmedQuery}”.
-                  </div>
-                ) : (
-                  <div className="divide-y divide-stone-100 dark:divide-stone-800/80">
-                    {results.map((post) => {
+
+                  {loading && results.length === 0 ? (
+                    <div className="p-4 space-y-2.5">
+                      {[1, 2, 3].map((i) => (
+                        <div
+                          key={i}
+                          className="h-14 rounded-xl bg-stone-100 dark:bg-stone-800/70 animate-pulse"
+                        />
+                      ))}
+                    </div>
+                  ) : results.length === 0 ? (
+                    <div className="py-16 px-4 text-center text-sm text-stone-500 dark:text-stone-400">
+                      No matching posts found for “{trimmedQuery}”.
+                    </div>
+                  ) : (
+                    results.map((post) => {
                       const authorInitials =
                         post.authorName
                           .split(/\s+/)
@@ -550,7 +590,7 @@ function SearchPopoverContent({
                           key={post.id}
                           href={getPostPath(post)}
                           onClick={() => handleClickPostResult(post)}
-                          className="flex items-start gap-3 p-2.5 rounded-xl hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors group"
+                          className="flex items-start gap-3 px-4 py-3.5 hover:bg-stone-50 dark:hover:bg-stone-800/60 transition-colors group"
                         >
                           {post.authorPhoto ? (
                             <img
@@ -587,54 +627,42 @@ function SearchPopoverContent({
                           </div>
                         </Link>
                       );
-                    })}
-                  </div>
-                )}
-              </>
-            ) : (
-              <>
-                <div className="px-2.5 py-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400">
-                  <span className="inline-flex items-center gap-1.5">
-                    <History className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55]" />
-                    <span>Recent Searches</span>
-                  </span>
-                  {activities.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => void handleClearAllActivities()}
-                      className="text-[11px] font-semibold normal-case text-stone-500 hover:text-red-600 dark:text-stone-400 dark:hover:text-red-400 inline-flex items-center gap-1"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      <span>Clear all</span>
-                    </button>
+                    })
                   )}
-                </div>
+                </>
+              ) : (
+                <>
+                  <div className="px-4 py-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 bg-stone-50/60 dark:bg-[#101216]/60">
+                    <span className="inline-flex items-center gap-1.5">
+                      <History className="w-3.5 h-3.5 text-[#9a3412] dark:text-[#ea8c55]" />
+                      <span>Recent Searches</span>
+                    </span>
+                  </div>
 
-                {loadingHistory ? (
-                  <div className="p-2 space-y-2">
-                    {[1, 2, 3].map((i) => (
-                      <div
-                        key={i}
-                        className="h-11 rounded-xl bg-stone-100 dark:bg-stone-800/70 animate-pulse"
-                      />
-                    ))}
-                  </div>
-                ) : activities.length === 0 ? (
-                  <div className="py-8 px-4 text-center space-y-1.5">
-                    <History className="w-6 h-6 text-stone-400 mx-auto" />
-                    <p className="text-sm font-medium text-stone-700 dark:text-stone-300">
-                      No recent searches yet
-                    </p>
-                    <p className="text-xs text-stone-500 dark:text-stone-400">
-                      Your past searches will appear here.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="divide-y divide-stone-100 dark:divide-stone-800/80">
-                    {activities.map((activity) => (
+                  {loadingHistory ? (
+                    <div className="p-4 space-y-2.5">
+                      {[1, 2, 3].map((i) => (
+                        <div
+                          key={i}
+                          className="h-12 rounded-xl bg-stone-100 dark:bg-stone-800/70 animate-pulse"
+                        />
+                      ))}
+                    </div>
+                  ) : activities.length === 0 ? (
+                    <div className="py-16 px-4 text-center space-y-2">
+                      <History className="w-8 h-8 text-stone-300 dark:text-stone-700 mx-auto" />
+                      <p className="text-sm font-semibold text-stone-800 dark:text-stone-200">
+                        No recent searches yet
+                      </p>
+                      <p className="text-xs text-stone-500 dark:text-stone-400">
+                        Your past searches will appear here.
+                      </p>
+                    </div>
+                  ) : (
+                    activities.map((activity) => (
                       <div
                         key={activity.id}
-                        className="flex items-center justify-between gap-2 px-2 py-2 rounded-xl hover:bg-stone-100/80 dark:hover:bg-stone-800/70 transition-colors group"
+                        className="flex items-center justify-between gap-2 px-4 py-3 hover:bg-stone-50 dark:hover:bg-stone-800/60 transition-colors group"
                       >
                         <button
                           type="button"
@@ -642,13 +670,13 @@ function SearchPopoverContent({
                             setQuery(activity.queryText);
                             inputRef.current?.focus();
                           }}
-                          className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                          className="flex items-center gap-3 min-w-0 flex-1 text-left"
                         >
-                          <span className="w-8 h-8 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-500 dark:text-stone-400 inline-flex items-center justify-center shrink-0">
-                            <Search className="w-3.5 h-3.5" />
+                          <span className="w-9 h-9 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-500 dark:text-stone-400 inline-flex items-center justify-center shrink-0">
+                            <Search className="w-4 h-4" />
                           </span>
                           <div className="min-w-0 flex-1">
-                            <p className="text-sm font-medium text-stone-900 dark:text-stone-100 truncate group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55]">
+                            <p className="text-sm font-semibold text-stone-900 dark:text-stone-100 truncate group-hover:text-[#9a3412] dark:group-hover:text-[#ea8c55]">
                               {activity.queryText}
                             </p>
                             <p className="text-[11px] text-stone-400 dark:text-stone-500">
@@ -666,13 +694,13 @@ function SearchPopoverContent({
                           <X className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </motion.div>
+                    ))
+                  )}
+                </>
+              )}
+            </div>
+          </motion.aside>
+        </div>
       )}
     </AnimatePresence>
   );
@@ -687,22 +715,10 @@ export default function Navbar() {
   const [createModalTemplate, setCreateModalTemplate] = useState<'post' | 'product' | 'jobs' | null>(null);
   const [notifMenuOpen, setNotifMenuOpen] = useState(false);
   const menuContainerRef = useRef<HTMLDivElement>(null);
-  const searchPopoverContainerRef = useRef<HTMLDivElement>(null);
   const mobileBarRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!searchPopoverOpen) return;
-
-    const handlePointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (
-        searchPopoverContainerRef.current &&
-        !searchPopoverContainerRef.current.contains(target) &&
-        (!mobileBarRef.current || !mobileBarRef.current.contains(target))
-      ) {
-        setSearchPopoverOpen(false);
-      }
-    };
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -710,11 +726,9 @@ export default function Navbar() {
       }
     };
 
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown);
     };
   }, [searchPopoverOpen]);
 
@@ -765,26 +779,25 @@ export default function Navbar() {
   return (
     <>
       <header className="sticky top-0 z-40 border-b border-stone-200 dark:border-stone-800/90 bg-white/95 dark:bg-[#161922]/95 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4 relative">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4 relative">
           {/* Left: Social B Icon Logo */}
-          <Link
-            href="/"
-            aria-label="Discover"
-            className="group flex items-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9a3412] rounded-lg"
-          >
-            <img
-              src={resolveMediaUrl(GENERATED_ASSETS.socialLogo)}
-              alt="Logo"
-              referrerPolicy="no-referrer"
-              className="w-8 h-8 rounded-lg object-cover shadow-2xs transition-transform duration-150 group-hover:scale-[1.04]"
-            />
-          </Link>
+          <div className="justify-self-start flex items-center">
+            <Link
+              href="/"
+              aria-label="Discover"
+              className="group flex items-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9a3412] rounded-lg"
+            >
+              <img
+                src={resolveMediaUrl(GENERATED_ASSETS.socialLogo)}
+                alt="Logo"
+                referrerPolicy="no-referrer"
+                className="w-8 h-8 rounded-lg object-cover shadow-2xs transition-transform duration-150 group-hover:scale-[1.04]"
+              />
+            </Link>
+          </div>
 
-          {/* Center: Desktop Icon Nav (Discover, Jobs, Course, Market, Notifications) + Search Popover touching nav bottom */}
-          <div
-            ref={searchPopoverContainerRef}
-            className="flex-1 flex items-center justify-center min-w-0 h-full"
-          >
+          {/* Center: Desktop Icon Nav (Discover, Jobs, Course, Market, Notifications) */}
+          <div className="justify-self-center flex items-center justify-center min-w-0 h-full">
             <Suspense
               fallback={
                 <div className="hidden md:flex items-center gap-2">
@@ -804,15 +817,10 @@ export default function Navbar() {
                 onToggleNotifications={toggleNotifications}
               />
             </Suspense>
-
-            <SearchPopoverContent
-              open={searchPopoverOpen}
-              onClose={() => setSearchPopoverOpen(false)}
-            />
           </div>
 
           {/* Right: Search Icon + Plus Create Dropdown + Profile Avatar */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="justify-self-end flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={toggleSearch}
@@ -1040,6 +1048,12 @@ export default function Navbar() {
           </div>
         </div>
       </header>
+
+      {/* Right Search Slide-Over Drawer */}
+      <SearchPopoverContent
+        open={searchPopoverOpen}
+        onClose={() => setSearchPopoverOpen(false)}
+      />
 
       {/* Right Notification Slide-Over Drawer */}
       <NotificationBellMenu

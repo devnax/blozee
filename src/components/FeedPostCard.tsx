@@ -209,7 +209,12 @@ export default function FeedPostCard({
   };
   const embedded = post.repostedPost ?? null;
   const embeddedUrl = embedded
-    ? getPostPath({ id: embedded.id, slug: embedded.slug })
+    ? getPostPath({
+        id: embedded.id,
+        slug: embedded.slug,
+        type: embedded.type,
+        templateType: embedded.templateType,
+      })
     : postUrl;
 
   const postType = normalizePostType(post.type, post.templateType);
@@ -316,27 +321,21 @@ export default function FeedPostCard({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {!isOwnPost && (
+          {!isOwnPost && !post.authorFollowedByMe && (
             <Button
               type="button"
               size="xs"
-              variant={post.authorFollowedByMe ? 'outline' : 'secondary'}
+              variant="secondary"
               disabled={busyFollow}
               onClick={() => onToggleFollow(post.authorId)}
-              className={`h-7 px-2.5 rounded-full text-xs font-semibold gap-1 ${
-                post.authorFollowedByMe
-                  ? 'border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-200'
-                  : 'bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55] hover:bg-[#9a3412]/20 dark:hover:bg-[#ea8c55]/25'
-              }`}
+              className="h-7 px-2.5 rounded-full text-xs font-semibold gap-1 bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55] hover:bg-[#9a3412]/20 dark:hover:bg-[#ea8c55]/25"
             >
               {busyFollow ? (
                 <Loader2 className="w-3 h-3 animate-spin" />
-              ) : post.authorFollowedByMe ? (
-                <UserCheck className="w-3 h-3" />
               ) : (
                 <UserPlus className="w-3 h-3" />
               )}
-              <span>{post.authorFollowedByMe ? 'Following' : 'Follow'}</span>
+              <span>Follow</span>
             </Button>
           )}
 
@@ -395,6 +394,12 @@ export default function FeedPostCard({
                     <Bookmark className="w-3.5 h-3.5 mr-2" />
                     <span>{post.savedByMe ? 'Unsave Post' : 'Save Post'}</span>
                   </DropdownMenuItem>
+                  {post.authorFollowedByMe && (
+                    <DropdownMenuItem onClick={() => onToggleFollow(post.authorId)}>
+                      <UserCheck className="w-3.5 h-3.5 mr-2" />
+                      <span>Unfollow {post.authorName.split(' ')[0]}</span>
+                    </DropdownMenuItem>
+                  )}
                   {onReport && (
                     <>
                       <DropdownMenuSeparator />
@@ -531,6 +536,7 @@ export default function FeedPostCard({
               <div className="px-4 pb-4">
                 <PostTemplateRenderer
                   postId={embedded.id}
+                  postSlug={embedded.slug}
                   postType={normalizePostType(embedded.type, embedded.templateType)}
                   templateType={embedded.templateType}
                   templateData={embedded.templateData}
@@ -721,6 +727,7 @@ export default function FeedPostCard({
           {showOuterTemplate && (
             <PostTemplateRenderer
               postId={post.id}
+              postSlug={post.slug}
               postType={postType}
               templateType={post.templateType}
               templateData={post.templateData}
@@ -828,6 +835,8 @@ export default function FeedPostCard({
           <SharePostMenu
             postId={embedded ? embedded.id : post.id}
             postSlug={embedded ? embedded.slug : post.slug}
+            postType={embedded ? embedded.type : post.type}
+            templateType={embedded ? embedded.templateType : post.templateType}
             title={(embedded ? embedded.title : post.title) || 'Post'}
             compact
             iconOnly

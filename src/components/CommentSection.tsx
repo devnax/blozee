@@ -74,6 +74,11 @@ export default function CommentSection({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const onCountChangeRef = useRef(onCountChange);
+
+  useEffect(() => {
+    onCountChangeRef.current = onCountChange;
+  }, [onCountChange]);
 
   const fetchComments = useCallback(async () => {
     setLoading(true);
@@ -83,12 +88,12 @@ export default function CommentSection({
         const data = (await res.json()) as { comments?: PostComment[] };
         const list = data.comments ?? [];
         setComments(list);
-        onCountChange?.(list.length);
+        onCountChangeRef.current?.(list.length);
       }
     } finally {
       setLoading(false);
     }
-  }, [apiFetch, onCountChange, postId]);
+  }, [apiFetch, postId]);
 
   useEffect(() => {
     void fetchComments();

@@ -965,7 +965,6 @@ export async function resetDemoAndSeedCuratedAuthors(): Promise<{
         content: item.contentHtml,
         status: 'published',
         visibility: 'public',
-        templateType: 'article',
         publishedAt,
         createdAt: publishedAt,
         updatedAt: publishedAt,

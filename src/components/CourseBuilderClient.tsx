@@ -295,7 +295,7 @@ export default function CourseBuilderClient() {
 
       router.push(
         finalStatus === 'published'
-          ? `/post/${data.post.slug || data.post.id}`
+          ? `/course/${data.post.slug || data.post.id}`
           : '/profile?tab=drafts'
       );
       router.refresh();

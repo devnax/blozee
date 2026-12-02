@@ -36,7 +36,7 @@ import RepostModal from '@/components/RepostModal';
 import ProfileSidebarCard from '@/components/ProfileSidebarCard';
 import SafeImage from '@/components/SafeImage';
 import { GENERATED_ASSETS } from '@/lib/constants';
-import { getUserProfilePath } from '@/lib/sanitize';
+import { getPostPath, getUserProfilePath } from '@/lib/sanitize';
 import type {
   AnalyticsSummary,
   AuthorPublicProfile,
@@ -825,7 +825,7 @@ function ProfileContent() {
                               <td className="py-3 px-4 max-w-xs">
                                 {post.status === 'published' ? (
                                   <Link
-                                    href={`/post/${post.slug || post.id}`}
+                                    href={getPostPath(post)}
                                     className="font-medium text-stone-950 dark:text-stone-100 hover:text-[#9a3412] dark:hover:text-[#ea8c55] truncate block"
                                   >
                                     {post.title}
@@ -911,7 +911,11 @@ function ProfileContent() {
                                   <>
                                     liked{' '}
                                     <Link
-                                      href={`/post/${item.postSlug || item.postId}`}
+                                      href={getPostPath({
+                                        id: item.postId ?? 0,
+                                        slug: item.postSlug,
+                                        type: item.postType,
+                                      })}
                                       onClick={() => {
                                         if (!item.read) void markNotificationRead(item.id);
                                       }}
@@ -924,7 +928,11 @@ function ProfileContent() {
                                   <>
                                     commented on{' '}
                                     <Link
-                                      href={`/post/${item.postSlug || item.postId}`}
+                                      href={getPostPath({
+                                        id: item.postId ?? 0,
+                                        slug: item.postSlug,
+                                        type: item.postType,
+                                      })}
                                       onClick={() => {
                                         if (!item.read) void markNotificationRead(item.id);
                                       }}
@@ -937,7 +945,11 @@ function ProfileContent() {
                                   <>
                                     reposted{' '}
                                     <Link
-                                      href={`/post/${item.postSlug || item.postId}`}
+                                      href={getPostPath({
+                                        id: item.postId ?? 0,
+                                        slug: item.postSlug,
+                                        type: item.postType,
+                                      })}
                                       onClick={() => {
                                         if (!item.read) void markNotificationRead(item.id);
                                       }}

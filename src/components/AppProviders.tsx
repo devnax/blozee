@@ -287,7 +287,9 @@ export default function AppProviders({
         const latest = freshUnread[0];
         let title = `${latest.actorName} liked your post`;
         let body = latest.postTitle;
-        let href = `/post/${latest.postSlug || latest.postId}`;
+        let href = latest.postId || latest.postSlug
+          ? `/${latest.postType || 'feed'}/${latest.postSlug || latest.postId}`
+          : '/';
         let actionLabel = 'View post';
 
         if (latest.type === 'comment') {

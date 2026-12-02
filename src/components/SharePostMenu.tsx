@@ -20,9 +20,13 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 
+import { getPostPath } from '@/lib/sanitize';
+
 interface SharePostMenuProps {
   postId: number;
   postSlug?: string;
+  postType?: string;
+  templateType?: string;
   title: string;
   compact?: boolean;
   iconOnly?: boolean;
@@ -31,6 +35,8 @@ interface SharePostMenuProps {
 export default function SharePostMenu({
   postId,
   postSlug,
+  postType,
+  templateType,
   title,
   compact = false,
   iconOnly = false,
@@ -43,8 +49,13 @@ export default function SharePostMenu({
     setOrigin(window.location.origin);
   }, []);
 
-  const pathSegment = postSlug && postSlug.trim() ? postSlug.trim() : String(postId);
-  const shareUrl = origin ? `${origin}/post/${pathSegment}` : `/post/${pathSegment}`;
+  const relativePath = getPostPath({
+    id: postId,
+    slug: postSlug,
+    type: postType,
+    templateType,
+  });
+  const shareUrl = origin ? `${origin}${relativePath}` : relativePath;
   const encodedUrl = encodeURIComponent(shareUrl);
   const encodedText = encodeURIComponent(title);
 
