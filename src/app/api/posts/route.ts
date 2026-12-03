@@ -13,6 +13,7 @@ import {
 } from '@/db/queries.ts';
 import { assertCsrfProtection, getAuthUserFromRequest } from '@/lib/auth';
 import { BLOG_CATEGORIES, VALIDATION_LIMITS, type BlogCategory, type PostType } from '@/lib/constants';
+import { renderPostContentToHtml } from '@/lib/markdown';
 import {
   buildExcerpt,
   extractHashtagsFromText,
@@ -311,7 +312,12 @@ export async function POST(request: NextRequest) {
     const postType = normalizePostType(body.type, templateType);
     const templateData = sanitizeTemplateData(templateType, body.templateData);
     const subtitle = (body.subtitle || '').trim().slice(0, VALIDATION_LIMITS.SUBTITLE_MAX);
-    const sanitizedHtml = sanitizeHtml(body.contentHtml || '');
+    const contentType = body.contentType === 'markdown' ? 'markdown' : 'text';
+    const hasRawContent = typeof body.content === 'string';
+    const rawContent = hasRawContent ? body.content! : '';
+    const sanitizedHtml = rawContent.trim()
+      ? renderPostContentToHtml(rawContent, contentType)
+      : sanitizeHtml(body.contentHtml || '');
     const derived = deriveTitleAndHtmlForTemplate(
       body.title || '',
       sanitizedHtml,
@@ -373,15 +379,12 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const contentType = body.contentType === 'markdown' ? 'markdown' : 'text';
-    const rawContent = typeof body.content === 'string' ? body.content : '';
-
     const created = await createBlogPost({
       authorId: authUser.id,
       title: derived.title,
       subtitle,
       contentType,
-      content: rawContent || derived.contentHtml,
+      content: hasRawContent ? rawContent : derived.contentHtml,
       contentHtml: derived.contentHtml,
       excerpt: isInlineTemplate ? '' : buildExcerpt(subtitle, derived.contentHtml),
       coverImage,

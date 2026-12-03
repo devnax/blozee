@@ -8,6 +8,7 @@ import {
 import { assertCsrfProtection, getAuthUserFromRequest } from '@/lib/auth';
 import { deleteManagedMediaByUrl } from '@/lib/r2';
 import { BLOG_CATEGORIES, VALIDATION_LIMITS, type BlogCategory } from '@/lib/constants';
+import { renderPostContentToHtml } from '@/lib/markdown';
 import {
   buildExcerpt,
   estimateReadingTime,
@@ -105,7 +106,12 @@ export async function PATCH(
 
     const rawTitle = (body.title || '').trim().slice(0, VALIDATION_LIMITS.TITLE_MAX);
     const subtitle = (body.subtitle || '').trim().slice(0, VALIDATION_LIMITS.SUBTITLE_MAX);
-    const contentHtml = sanitizeHtml(body.contentHtml || '');
+    const reqContentType = body.contentType === 'markdown' ? 'markdown' : 'text';
+    const hasRawContent = typeof body.content === 'string';
+    const rawContent = hasRawContent ? body.content! : undefined;
+    const contentHtml = hasRawContent
+      ? renderPostContentToHtml(rawContent!, reqContentType)
+      : sanitizeHtml(body.contentHtml || '');
     const derivedLine = contentHtml
       .replace(/<\/(h[1-6]|p|div|li|blockquote)>/gi, '\n')
       .replace(/<br\s*\/?>/gi, '\n')
@@ -163,7 +169,7 @@ export async function PATCH(
 
     const hasTemplateData =
       templateData && Object.keys(templateData).length > 0;
-    if (!title && !contentHtml && !hasTemplateData) {
+    if (!title && !contentHtml && !rawContent?.trim() && !hasTemplateData) {
       return NextResponse.json(
         { error: 'Post content cannot be empty.' },
         { status: 400 }

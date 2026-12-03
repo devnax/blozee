@@ -467,6 +467,8 @@ export default function PostComposerModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           subtitle: '',
+          contentType: 'markdown',
+          content: bodyMarkdown,
           contentHtml: htmlContent,
           coverImage: coverImage.trim(),
           tags,

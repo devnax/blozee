@@ -116,8 +116,8 @@ function EditorBridgePlugin({
     editor.update(() => {
       const root = $getRoot();
       root.clear();
-      const raw = (initialContent || '').trim();
-      if (!raw) return;
+      const raw = (initialContent || '').replace(/\r\n/g, '\n');
+      if (!raw.trim()) return;
 
       if (initialIsHtml) {
         const parser = new DOMParser();
@@ -126,18 +126,8 @@ function EditorBridgePlugin({
         if (nodes.length > 0) {
           root.append(...nodes);
         }
-      } else if (looksLikeMarkdownText(raw)) {
-        $convertFromMarkdownString(raw, TRANSFORMERS);
       } else {
-        const lines = raw.split('\n');
-        for (const line of lines) {
-          const parser = new DOMParser();
-          const dom = parser.parseFromString(`<p>${line}</p>`, 'text/html');
-          const nodes = $generateNodesFromDOM(editor, dom);
-          if (nodes.length > 0) {
-            root.append(...nodes);
-          }
-        }
+        $convertFromMarkdownString(raw, TRANSFORMERS, undefined, true);
       }
     });
   }, [editor, hydrationKey, initialContent, initialIsHtml]);
@@ -160,7 +150,7 @@ function EditorBridgePlugin({
               $getRoot().getTextContent().trim().length === 0 &&
               selection.isCollapsed()
             ) {
-              $convertFromMarkdownString(text, TRANSFORMERS);
+              $convertFromMarkdownString(text, TRANSFORMERS, undefined, true);
             } else {
               const lines = text.split('\n');
               const nodesToInsert = lines.map((line) => $createTextNode(line));
@@ -292,7 +282,7 @@ const LexicalPostEditor = forwardRef<LexicalPostEditorHandle, LexicalPostEditorP
       editorState.read(() => {
         const plainText = $getRoot().getTextContent();
         const html = $generateHtmlFromNodes(editor, null);
-        const markdown = $convertToMarkdownString(TRANSFORMERS);
+        const markdown = $convertToMarkdownString(TRANSFORMERS, undefined, true);
         onChange({ html, plainText, markdown });
       });
     };

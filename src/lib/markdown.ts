@@ -62,12 +62,118 @@ export function highlightHtmlCodeBlocks(rawHtml: string): string {
   );
 }
 
+export function looksLikeHtmlContent(text: string): boolean {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return false;
+  if (/^#{1,6}\s|^```|^>\s|^(?:[-*+]|\d+\.)\s/m.test(trimmed) && !/^<(?:p|div|h[1-6]|ul|ol|blockquote|pre)\b/i.test(trimmed)) {
+    return false;
+  }
+  return /<\/?(?:p|div|h[1-6]|ul|ol|li|blockquote|pre|code|strong|em|b|i|a|br|hr|table|thead|tbody|tr|th|td|img)\b[^>]*>/i.test(
+    trimmed
+  );
+}
+
+export function looksLikeMarkdown(text: string): boolean {
+  if (!text || text.trim().length < 2) return false;
+  return (
+    /^#{1,6}\s+\S/m.test(text) ||
+    /\*\*[^*\n]+\*\*/.test(text) ||
+    /__[^_\n]+__/.test(text) ||
+    /(?:^|[\s(])\*[^*\s][^*\n]*\*(?=$|[\s.,!?;:)])/.test(text) ||
+    /~~[^~\n]+~~/.test(text) ||
+    /```[\s\S]*```/.test(text) ||
+    /`[^`\n]+`/.test(text) ||
+    /\[[^\]]+\]\([^)]+\)/.test(text) ||
+    /^>\s+\S/m.test(text) ||
+    /^(?:[-*+]|\d+\.)\s+\S/m.test(text) ||
+    /^\|.+\|$/m.test(text) ||
+    /^---+$|^\*\*\*+$/m.test(text)
+  );
+}
+
+function escapePlainHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function plainTextToHtml(text: string): string {
+  const normalized = (text || '').replace(/\r\n/g, '\n');
+  if (!normalized.trim()) return '';
+  return normalized
+    .trim()
+    .split(/\n{2,}/)
+    .map((block) => `<p>${escapePlainHtml(block).replace(/\n/g, '<br />')}</p>`)
+    .join('');
+}
+
+function normalizeMarkdownBlockBreaks(markdown: string): string {
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const out: string[] = [];
+  let inCodeFence = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    out.push(line);
+
+    if (/^\s*```/.test(line)) {
+      inCodeFence = !inCodeFence;
+      continue;
+    }
+    if (inCodeFence || i === lines.length - 1) continue;
+
+    const nextLine = lines[i + 1];
+    if (!nextLine.trim()) continue;
+
+    const isListLine = /^\s*(?:[-*+]|\d+\.)\s+/.test(line);
+    const isQuoteLine = /^\s*>/.test(line);
+    const nextIsList = /^\s*(?:[-*+]|\d+\.)\s+/.test(nextLine);
+    const nextIsQuote = /^\s*>/.test(nextLine);
+    const nextIsIndented = /^\s+/.test(nextLine);
+
+    if (
+      (isListLine && !nextIsList && !nextIsIndented) ||
+      (isQuoteLine && !nextIsQuote && !nextIsIndented)
+    ) {
+      out.push('');
+    }
+  }
+
+  return out.join('\n');
+}
+
 export function markdownToHtml(markdown: string): string {
-  const source = (markdown || '').trim();
+  const source = normalizeMarkdownBlockBreaks(markdown || '').trim();
   if (!source) return '';
   const rendered = marked.parse(source, { async: false });
   const rawHtml = typeof rendered === 'string' ? rendered : '';
   return highlightHtmlCodeBlocks(rawHtml);
+}
+
+/**
+ * Parses stored raw post content (raw text, raw Markdown, or legacy HTML)
+ * into sanitized display HTML on read/view without modifying stored raw data.
+ */
+export function renderPostContentToHtml(
+  rawContent: string,
+  contentType?: 'text' | 'markdown'
+): string {
+  const raw = rawContent || '';
+  if (!raw.trim()) return '';
+
+  if (contentType === 'markdown' && !looksLikeHtmlContent(raw)) {
+    return markdownToHtml(raw);
+  }
+  if (looksLikeHtmlContent(raw)) {
+    return highlightHtmlCodeBlocks(sanitizeHtml(raw));
+  }
+  if (looksLikeMarkdown(raw)) {
+    return markdownToHtml(raw);
+  }
+  return plainTextToHtml(raw);
 }
 
 export function countWordsFromMarkdown(markdown: string): number {

@@ -82,7 +82,13 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import type { PostTemplateType, PostVisibility } from '@/lib/constants';
-import { markdownToHtml } from '@/lib/markdown';
+import {
+  htmlToMarkdown,
+  looksLikeHtmlContent,
+  looksLikeMarkdown,
+  markdownToHtml,
+  renderPostContentToHtml,
+} from '@/lib/markdown';
 import {
   extractHashtagsFromText,
   extractMentionsFromText,
@@ -133,86 +139,6 @@ interface InlinePostComposerProps {
   onEmbeddedChange?: (val: EmbeddedComposerValue) => void;
   onSubmitTopic?: (topic: ComposerTopicPayload) => void;
   onCancelTopic?: () => void;
-}
-
-function htmlToEditableText(html: string): string {
-  if (!html) return '';
-  return html
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|h[1-6]|blockquote)>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-function htmlToMarkdown(html: string): string {
-  if (!html) return '';
-  let md = html;
-  // Code blocks <pre><code class="language-ts">...</code></pre>
-  md = md.replace(
-    /<pre[^>]*>\s*<code(?:[^>]*class="[^"]*language-([a-zA-Z0-9_-]+)[^"]*"[^>]*)?>([\s\S]*?)<\/code>\s*<\/pre>/gi,
-    (_m, lang, code) => `\n\`\`\`${lang || ''}\n${code}\n\`\`\`\n`
-  );
-  md = md.replace(/<pre[^>]*>([\s\S]*?)<\/pre>/gi, '\n```\n$1\n```\n');
-  // Headings
-  md = md.replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, '\n# $1\n');
-  md = md.replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, '\n## $1\n');
-  md = md.replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, '\n### $1\n');
-  md = md.replace(/<h4[^>]*>([\s\S]*?)<\/h4>/gi, '\n#### $1\n');
-  // Blockquotes
-  md = md.replace(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/gi, (_m, inner) =>
-    inner
-      .replace(/<\/?p[^>]*>/gi, '\n')
-      .trim()
-      .split('\n')
-      .map((line: string) => `> ${line.trim()}`)
-      .join('\n') + '\n'
-  );
-  // Lists
-  md = md.replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, '- $1\n');
-  md = md.replace(/<\/?(?:ul|ol)[^>]*>/gi, '\n');
-  // Inline formatting
-  md = md.replace(/<(?:strong|b)[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, '**$1**');
-  md = md.replace(/<(?:em|i)[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, '*$1*');
-  md = md.replace(/<code[^>]*>([\s\S]*?)<\/code>/gi, '`$1`');
-  md = md.replace(
-    /<a[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi,
-    '[$2]($1)'
-  );
-  md = md.replace(/<hr\s*\/?>/gi, '\n---\n');
-  md = md.replace(/<br\s*\/?>/gi, '\n');
-  md = md.replace(/<\/p>/gi, '\n\n');
-  md = md.replace(/<[^>]+>/g, '');
-  return md
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-function looksLikeMarkdown(text: string): boolean {
-  if (!text || text.trim().length < 3) return false;
-  return (
-    /^#{1,6}\s+\S/m.test(text) ||
-    /\*\*[^*\n]+\*\*/.test(text) ||
-    /__[^_\n]+__/.test(text) ||
-    /```[\s\S]*```/.test(text) ||
-    /`[^`\n]+`/.test(text) ||
-    /\[[^\]]+\]\([^)]+\)/.test(text) ||
-    /^>\s+\S/m.test(text) ||
-    /^(?:[-*+]|\d+\.)\s+\S/m.test(text) ||
-    /^\|.+\|$/m.test(text)
-  );
 }
 
 function renderComposerHighlightedText(text: string) {
@@ -442,27 +368,40 @@ export default function InlinePostComposer({
   const buildTemplatePayload = useCallback((): {
     templateType: PostTemplateType;
     templateData: PostTemplateData;
+    content: string;
+    contentType: 'text' | 'markdown';
     contentHtml: string;
     title: string;
     subtitle: string;
   } => {
     if (template === 'product') {
+      const rawBody = (bodyMarkdown || bodyText).replace(/\r\n/g, '\n');
+      const nextType: 'text' | 'markdown' = looksLikeMarkdown(rawBody)
+        ? 'markdown'
+        : 'text';
       return {
         templateType: 'product',
         templateData: { products },
-        contentHtml: bodyHtml || plainTextToParagraphHtml(bodyText),
+        content: rawBody,
+        contentType: nextType,
+        contentHtml: bodyHtml || renderPostContentToHtml(rawBody, nextType),
         title: topicTitle.trim(),
         subtitle: '',
       };
     }
 
     if (template === 'jobs') {
-      const descriptionSource =
-        bodyMarkdown.trim() || bodyText.trim() || jobDraft.descriptionMarkdown;
+      const descriptionSource = (
+        bodyMarkdown.trim()
+          ? bodyMarkdown
+          : bodyText.trim()
+            ? bodyText
+            : jobDraft.descriptionMarkdown
+      ).replace(/\r\n/g, '\n');
       const contentHtml =
         bodyHtml ||
         (descriptionSource
-          ? markdownToHtml(descriptionSource)
+          ? renderPostContentToHtml(descriptionSource, 'markdown')
           : plainTextToParagraphHtml(jobDraft.subtitle || jobDraft.jobTitle));
       return {
         templateType: 'jobs',
@@ -472,6 +411,8 @@ export default function InlinePostComposer({
             descriptionMarkdown: descriptionSource,
           },
         },
+        content: descriptionSource,
+        contentType: 'markdown',
         contentHtml,
         title: jobDraft.jobTitle.trim(),
         subtitle: jobDraft.subtitle?.trim() || jobDraft.company?.trim() || '',
@@ -483,6 +424,8 @@ export default function InlinePostComposer({
       return {
         templateType: 'article',
         templateData: {},
+        content: articleMarkdown,
+        contentType: 'markdown',
         contentHtml: mdHtml,
         title: topicTitle.trim() || articleMarkdown.split('\n')[0]?.replace(/^#+\s*/, '').trim() || 'Article',
         subtitle: '',
@@ -522,10 +465,17 @@ export default function InlinePostComposer({
     if (qaEnabled && validQa.length > 0) td.qaItems = validQa;
     if (comparisonItems.length >= 2) td.comparison = comparisonItems;
 
+    const rawBody = (bodyMarkdown || bodyText).replace(/\r\n/g, '\n');
+    const nextType: 'text' | 'markdown' = looksLikeMarkdown(rawBody)
+      ? 'markdown'
+      : 'text';
+
     return {
       templateType: 'post',
       templateData: td,
-      contentHtml: bodyHtml || plainTextToParagraphHtml(bodyText),
+      content: rawBody,
+      contentType: nextType,
+      contentHtml: bodyHtml || renderPostContentToHtml(rawBody, nextType),
       title: topicTitle.trim(),
       subtitle: '',
     };
@@ -944,30 +894,23 @@ export default function InlinePostComposer({
           ? 'jobs'
           : 'post';
     setTemplate(nextTemplate);
-    const rawContent = editPost.content || '';
-    const rawLooksLikeHtml =
-      /<[a-z][\s\S]*>/i.test(rawContent) && !looksLikeMarkdown(rawContent);
+    const rawStored = editPost.content || '';
+    const isLegacyHtml = rawStored.trim()
+      ? looksLikeHtmlContent(rawStored)
+      : Boolean(editPost.contentHtml && looksLikeHtmlContent(editPost.contentHtml));
     const hydratedContent =
       nextTemplate === 'jobs' && td.job?.descriptionMarkdown
         ? td.job.descriptionMarkdown
-        : editPost.contentType === 'markdown' && rawContent && !rawLooksLikeHtml
-          ? rawContent
-          : editPost.contentHtml || rawContent;
-    const hydratedIsHtml =
-      !(nextTemplate === 'jobs' && td.job?.descriptionMarkdown) &&
-      !(editPost.contentType === 'markdown' && rawContent && !rawLooksLikeHtml) &&
-      /<[a-z][\s\S]*>/i.test(hydratedContent);
-    setBodyText(htmlToEditableText(editPost.contentHtml || rawContent));
+        : isLegacyHtml
+          ? htmlToMarkdown(rawStored || editPost.contentHtml || '')
+          : rawStored;
+    setBodyText(hydratedContent);
     setBodyHtml(editPost.contentHtml || '');
-    setBodyMarkdown(
-      editPost.contentType === 'markdown' && rawContent && !rawLooksLikeHtml
-        ? rawContent
-        : ''
-    );
+    setBodyMarkdown(hydratedContent);
     setEditorHydration((prev) => ({
       key: prev.key + 1,
       content: hydratedContent,
-      isHtml: hydratedIsHtml,
+      isHtml: false,
     }));
     setTopicTitle(editPost.title || '');
     setTags(Array.isArray(editPost.tags) ? editPost.tags : []);
@@ -1122,8 +1065,8 @@ export default function InlinePostComposer({
         const payload = {
           title: built.title,
           subtitle: built.subtitle,
-          contentType: 'text',
-          content: built.contentHtml,
+          contentType: built.contentType,
+          content: built.content,
           contentHtml: built.contentHtml,
           category: template === 'jobs' ? 'Business' : '',
           tags: mergedTags,
@@ -1346,8 +1289,8 @@ export default function InlinePostComposer({
           body: JSON.stringify({
           title: built.title,
           subtitle: built.subtitle,
-          contentType: 'text',
-          content: built.contentHtml,
+          contentType: built.contentType,
+          content: built.content,
           contentHtml: built.contentHtml,
           category: template === 'jobs' ? 'Business' : '',
           tags: mergedTags,

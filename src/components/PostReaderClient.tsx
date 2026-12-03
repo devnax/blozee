@@ -44,6 +44,7 @@ import ProfileSidebarCard from '@/components/ProfileSidebarCard';
 import SafeImage from '@/components/SafeImage';
 import SharePostMenu from '@/components/SharePostMenu';
 import TrendingWritersSidebar from '@/components/TrendingWritersSidebar';
+import { renderPostContentToHtml } from '@/lib/markdown';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -164,6 +165,28 @@ export default function PostReaderClient({
   const { user, apiFetch, resolveMediaUrl } = useApp();
 
   const [post, setPost] = useState<BlogPost>(initialPost);
+  const effectiveHighlightedHtml = useMemo(() => {
+    if (
+      post.id === initialPost.id &&
+      post.updatedAt === initialPost.updatedAt &&
+      highlightedContentHtml
+    ) {
+      return highlightedContentHtml;
+    }
+    return renderPostContentToHtml(
+      post.contentHtml || post.content || '',
+      post.contentType
+    );
+  }, [
+    highlightedContentHtml,
+    initialPost.id,
+    initialPost.updatedAt,
+    post.content,
+    post.contentHtml,
+    post.contentType,
+    post.id,
+    post.updatedAt,
+  ]);
   const [editingPost, setEditingPost] = useState<BlogPost | null>(null);
   const [applicantsOpen, setApplicantsOpen] = useState(false);
   const [authorProfile, setAuthorProfile] = useState<AuthorPublicProfile | null>(
@@ -845,10 +868,10 @@ export default function PostReaderClient({
 
                     {post.repostedPost ? (
                       <div className="my-5 px-4 sm:px-5 space-y-4">
-                        {highlightedContentHtml && (
+                        {effectiveHighlightedHtml && (
                           <div
                             className="editorial-prose"
-                            dangerouslySetInnerHTML={{ __html: highlightedContentHtml }}
+                            dangerouslySetInnerHTML={{ __html: effectiveHighlightedHtml }}
                           />
                         )}
                         <div className="rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50/80 dark:bg-[#101216] overflow-hidden">
@@ -986,11 +1009,11 @@ export default function PostReaderClient({
                           </div>
                         )}
 
-                        {highlightedContentHtml &&
+                        {effectiveHighlightedHtml &&
                           !(postType === 'job' && Boolean(post.templateData?.job)) && (
                             <div
                               className="editorial-prose mt-5 px-4 sm:px-5"
-                              dangerouslySetInnerHTML={{ __html: highlightedContentHtml }}
+                              dangerouslySetInnerHTML={{ __html: effectiveHighlightedHtml }}
                             />
                           )}
                       </>

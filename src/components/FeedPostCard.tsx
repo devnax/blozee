@@ -43,6 +43,7 @@ import {
   normalizePostType,
   stripHtmlToText,
 } from '@/lib/sanitize';
+import { renderPostContentToHtml } from '@/lib/markdown';
 import type { BlogPost, PollVoteSummary } from '@/lib/types';
 
 function formatRelativeOrShortDate(iso: string) {
@@ -124,8 +125,8 @@ interface FeedPostCardProps {
 function stripHtmlToPlainCardText(html: string): string {
   if (!html) return '';
   return html
-    .replace(/<br\s*\/?>/gi, ' ')
-    .replace(/<\/(p|div|li|h[1-6]|blockquote)>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6]|blockquote)>/gi, '\n\n')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
@@ -133,7 +134,8 @@ function stripHtmlToPlainCardText(html: string): string {
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/gi, "'")
-    .replace(/\s+/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
@@ -580,12 +582,16 @@ export default function FeedPostCard({
                 : trimmedTitle && rawSummary.startsWith(trimmedTitle)
                   ? rawSummary.slice(trimmedTitle.length).replace(/^[\s.:—-]+/, '')
                   : rawSummary;
+            const renderedHtml = renderPostContentToHtml(
+              post.contentHtml || post.content || '',
+              post.contentType
+            );
             const hasRichHtml =
               !isTitledPost &&
               Boolean(
-                post.contentHtml &&
+                renderedHtml &&
                   /<(h[1-6]|ul|ol|li|pre|code|blockquote|strong|em|b|i|a|hr|table)\b/i.test(
-                    post.contentHtml
+                    renderedHtml
                   )
               );
             const normalBodyText =
@@ -595,12 +601,12 @@ export default function FeedPostCard({
                     post.excerpt ||
                     post.subtitle ||
                     trimmedTitle ||
-                    stripHtmlToPlainCardText(post.contentHtml || '')
+                    stripHtmlToPlainCardText(renderedHtml)
                   ).trim();
             const visibleBodySource = isTitledPost
               ? `${trimmedTitle} ${summary}`
               : hasRichHtml
-                ? post.contentHtml || ''
+                ? renderedHtml
                 : normalBodyText;
             const extraTags = (post.tags ?? []).filter(
               (tag) =>
@@ -646,11 +652,11 @@ export default function FeedPostCard({
                         expandedContent ? '' : 'max-h-72 overflow-hidden'
                       }`}
                       dangerouslySetInnerHTML={{
-                        __html: highlightHashtagsInHtml(post.contentHtml || ''),
+                        __html: highlightHashtagsInHtml(renderedHtml),
                       }}
                     />
-                    {(stripHtmlToPlainCardText(post.contentHtml || '').length > 260 ||
-                      (post.contentHtml || '').length > 420) && (
+                    {(stripHtmlToPlainCardText(renderedHtml).length > 260 ||
+                      renderedHtml.length > 420) && (
                       <button
                         type="button"
                         onClick={() => setExpandedContent((prev) => !prev)}
@@ -664,8 +670,8 @@ export default function FeedPostCard({
                   normalBodyText && (
                     <div className="space-y-1.5">
                       <p
-                        className={`text-[15px] font-normal text-stone-800 dark:text-stone-200 leading-relaxed ${
-                          expandedContent ? 'whitespace-pre-wrap' : 'line-clamp-4'
+                        className={`text-[15px] font-normal text-stone-800 dark:text-stone-200 leading-relaxed whitespace-pre-wrap ${
+                          expandedContent ? '' : 'line-clamp-4'
                         }`}
                       >
                         {renderTextWithBoldHashtags(normalBodyText)}

@@ -12,7 +12,7 @@ import {
   type PostVisibility,
 } from '@/lib/constants';
 import { getR2ConfigStatus } from '@/lib/r2';
-import { highlightHtmlCodeBlocks, markdownToHtml } from '@/lib/markdown';
+import { highlightHtmlCodeBlocks, markdownToHtml, renderPostContentToHtml } from '@/lib/markdown';
 import {
   getTodayDateKey,
   isValidUsername,
@@ -1048,7 +1048,7 @@ function mapPostRow(
     subtitle: '',
     contentType: 'text',
     content: row.post.content || '',
-    contentHtml: row.post.content || '',
+    contentHtml: renderPostContentToHtml(row.post.content || ''),
     excerpt: '',
     coverImage: '',
     category: 'Essays',
@@ -1571,10 +1571,7 @@ async function attachNormalizedPostData(mappedPosts: BlogPost[]): Promise<BlogPo
     const metaCategory = metaMap.get('category') ?? '';
     const metaContentType = metaMap.get('content_type') === 'markdown' ? 'markdown' : 'text';
     const rawContent = p.content || '';
-    const computedHtml =
-      metaContentType === 'markdown' && rawContent
-        ? markdownToHtml(rawContent)
-        : rawContent;
+    const computedHtml = renderPostContentToHtml(rawContent, metaContentType);
 
     return {
       ...p,

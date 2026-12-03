@@ -8,7 +8,11 @@ import { useApp } from './AppProviders';
 import MarkdownEditor from './MarkdownEditor';
 import SafeImage from './SafeImage';
 import { VALIDATION_LIMITS } from '@/lib/constants';
-import { htmlToMarkdown, markdownToHtml } from '@/lib/markdown';
+import {
+  htmlToMarkdown,
+  looksLikeHtmlContent,
+  markdownToHtml,
+} from '@/lib/markdown';
 import { uploadImageToR2 } from '@/lib/sanitize';
 import type { BlogPost } from '@/lib/types';
 
@@ -27,6 +31,10 @@ export default function PostEditorView({ existingPost }: PostEditorViewProps) {
     Boolean(existingPost?.coverImage)
   );
   const [markdown, setMarkdown] = useState(() => {
+    const rawStored = existingPost?.content || '';
+    if (rawStored.trim() && !looksLikeHtmlContent(rawStored)) {
+      return rawStored;
+    }
     if (!existingPost?.contentHtml) return '';
     const md = htmlToMarkdown(existingPost.contentHtml);
     if (existingPost.title && !md.trimStart().startsWith('#')) {
@@ -184,6 +192,8 @@ export default function PostEditorView({ existingPost }: PostEditorViewProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           subtitle: subtitle.trim(),
+          contentType: 'markdown',
+          content: markdown,
           contentHtml: renderedHtml,
           coverImage: coverImage.trim(),
           tags,
