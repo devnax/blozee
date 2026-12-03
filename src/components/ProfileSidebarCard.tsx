@@ -93,7 +93,11 @@ export default function ProfileSidebarCard({
         />
       </div>
 
-      <div className="px-4 sm:px-5 pb-5">
+      <div
+        className={`px-4 sm:px-5 ${
+          footerSlot || (socialItems && socialItems.length > 0) ? 'pb-4' : 'pb-5'
+        }`}
+      >
         <div className="-mt-10 mb-3 flex items-end justify-between gap-2 relative z-10">
           {profileHref ? (
             <Link href={profileHref} className="shrink-0">
@@ -208,26 +212,27 @@ export default function ProfileSidebarCard({
           </div>
         )}
 
-        {footerSlot}
-
-        {socialItems && socialItems.length > 0 && (
-          <div className="mt-4 pt-3.5 border-t border-stone-200/80 dark:border-stone-800 flex items-center gap-2 flex-wrap">
-            {socialItems.map(({ label, href, icon: Icon }) => (
-              <a
-                key={label}
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={label}
-                title={label}
-                className="w-8 h-8 rounded-lg border border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:border-[#9a3412] dark:hover:border-[#ea8c55] hover:text-[#9a3412] dark:hover:text-[#ea8c55] inline-flex items-center justify-center transition-colors"
-              >
-                <Icon className="w-3.5 h-3.5" />
-              </a>
-            ))}
-          </div>
-        )}
       </div>
+
+      {footerSlot}
+
+      {socialItems && socialItems.length > 0 && (
+        <div className="px-4 sm:px-5 pt-3.5 pb-4 border-t border-stone-200/80 dark:border-stone-800 flex items-center gap-2 flex-wrap">
+          {socialItems.map(({ label, href, icon: Icon }) => (
+            <a
+              key={label}
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={label}
+              title={label}
+              className="w-8 h-8 rounded-lg border border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:border-[#9a3412] dark:hover:border-[#ea8c55] hover:text-[#9a3412] dark:hover:text-[#ea8c55] inline-flex items-center justify-center transition-colors"
+            >
+              <Icon className="w-3.5 h-3.5" />
+            </a>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

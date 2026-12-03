@@ -31,6 +31,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '@/components/AppProviders';
+import AmbientMediaFrame from '@/components/AmbientMediaFrame';
 import CommentSection from '@/components/CommentSection';
 import ConfirmDeleteModal from '@/components/ConfirmDeleteModal';
 import EditPostDialog from '@/components/EditPostDialog';
@@ -586,10 +587,10 @@ export default function PostReaderClient({
         />
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
-        <div className="flex flex-col lg:flex-row items-start gap-6">
+      <div className="max-w-7xl mx-auto px-0 sm:px-6 py-0 sm:py-6">
+        <div className="flex flex-col lg:flex-row items-start gap-0 lg:gap-6">
           {/* LEFT COLUMN: User Profile Card + Author's Other Posts */}
-          <aside className="w-full lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20 space-y-5 order-2 lg:order-1">
+          <aside className="w-full lg:w-64 xl:w-72 shrink-0 lg:sticky lg:top-20 space-y-0 lg:space-y-5 order-2 lg:order-1 -mt-px lg:mt-0">
             {authorProfile && (
               <ProfileSidebarCard
                 displayName={authorProfile.displayName}
@@ -650,7 +651,7 @@ export default function PostReaderClient({
                   )
                 }
                 footerSlot={
-                  <div className="mt-3 pt-3 border-t border-stone-200/80 dark:border-stone-800">
+                  <div className="px-4 sm:px-5 py-3.5 border-t border-stone-200/80 dark:border-stone-800">
                     <Link
                       href={getUserProfilePath(authorProfile)}
                       className="text-xs font-semibold text-[#9a3412] dark:text-[#ea8c55] hover:underline whitespace-nowrap"
@@ -664,10 +665,10 @@ export default function PostReaderClient({
           </aside>
 
           {/* CENTER COLUMN: Paper 1 (Main Essay) + Paper 2 (Comments) — Only Center Cards Have Bg */}
-          <main className="flex-1 min-w-0 w-full space-y-6 order-1 lg:order-2">
+          <main className="flex-1 min-w-0 w-full space-y-0 sm:space-y-6 order-1 lg:order-2">
             {/* PAPER 1: Main Post */}
-            <article className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] p-4 sm:p-5 shadow-2xs">
-              <div className="flex items-start justify-between gap-3 pb-3 border-b border-stone-200/80 dark:border-stone-800">
+            <article className="rounded-none sm:rounded-xl border-x-0 border-t-0 border-b sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] shadow-2xs overflow-hidden">
+              <div className="px-4 sm:px-5 pt-4 sm:pt-5 flex items-start justify-between gap-3 pb-3 border-b border-stone-200/80 dark:border-stone-800">
                 <div className="flex items-start gap-2.5 min-w-0">
                   <Link
                     href={getUserProfilePath({
@@ -802,37 +803,48 @@ export default function PostReaderClient({
                   postType === 'product' &&
                   Boolean(post.title.trim()) &&
                   (!plainBody || post.title.trim() !== plainBody);
+                const showHeading =
+                  !post.repostedPost &&
+                  (postType === 'article' ||
+                    postType === 'course' ||
+                    showProductHeading ||
+                    (postType === 'job' && !post.templateData?.job)) &&
+                  Boolean(post.title.trim());
+                const showCoverImage =
+                  Boolean(post.coverImage) &&
+                  postType !== 'product' &&
+                  postType !== 'job' &&
+                  !(post.templateData?.media?.length) &&
+                  effectiveTemplateType !== 'carousel' &&
+                  effectiveTemplateType !== 'gallery';
+                const flushBelowTopHeader =
+                  !post.repostedPost && post.status !== 'draft' && !showHeading;
 
                 return (
                   <>
                     {post.status === 'draft' && (
-                      <div className="mt-2.5">
+                      <div className="px-4 sm:px-5 mt-2.5">
                         <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-xs font-medium">
                           Draft
                         </span>
                       </div>
                     )}
 
-                    {!post.repostedPost &&
-                      (postType === 'article' ||
-                        postType === 'course' ||
-                        showProductHeading ||
-                        (postType === 'job' && !post.templateData?.job)) &&
-                      post.title.trim() && (
-                        <div className="space-y-2 mt-4">
-                          <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-stone-950 dark:text-stone-50 leading-tight">
-                            {post.title}
-                          </h1>
-                          {post.subtitle.trim() && (
-                            <p className="text-base sm:text-lg text-stone-600 dark:text-stone-300 leading-relaxed">
-                              {post.subtitle}
-                            </p>
-                          )}
-                        </div>
-                      )}
+                    {showHeading && (
+                      <div className="px-4 sm:px-5 space-y-2 mt-4">
+                        <h1 className="font-display text-2xl sm:text-4xl font-semibold tracking-tight text-stone-950 dark:text-stone-50 leading-tight">
+                          {post.title}
+                        </h1>
+                        {post.subtitle.trim() && (
+                          <p className="text-base sm:text-lg text-stone-600 dark:text-stone-300 leading-relaxed">
+                            {post.subtitle}
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                     {post.repostedPost ? (
-                      <div className="my-6 space-y-4">
+                      <div className="my-5 px-4 sm:px-5 space-y-4">
                         {highlightedContentHtml && (
                           <div
                             className="editorial-prose"
@@ -926,30 +938,37 @@ export default function PostReaderClient({
                       </div>
                     ) : (
                       <>
-                        {post.coverImage &&
-                          postType !== 'product' &&
-                          postType !== 'job' &&
-                          !(post.templateData?.media?.length) &&
-                          effectiveTemplateType !== 'carousel' &&
-                          effectiveTemplateType !== 'gallery' && (
-                            <figure className="my-7">
-                              <div className="aspect-[16/9] rounded-xl overflow-hidden border border-stone-200/80 dark:border-stone-800">
-                                <SafeImage
-                                  src={post.coverImage}
-                                  alt={post.title}
-                                  fallbackLabel={post.title}
-                                  className="w-full h-full object-cover"
-                                />
-                              </div>
-                            </figure>
-                          )}
+                        {showCoverImage && post.coverImage && (
+                          <figure
+                            className={
+                              flushBelowTopHeader
+                                ? 'mb-4 sm:mb-5 -mt-px'
+                                : 'my-4 sm:my-5'
+                            }
+                          >
+                            <AmbientMediaFrame
+                              kind="image"
+                              src={post.coverImage}
+                              alt={post.title || 'Post cover'}
+                              fallbackLabel={post.title}
+                              fullWidthOnMobile
+                              className="sm:rounded-none sm:border-x-0"
+                            />
+                          </figure>
+                        )}
 
                         {hasRenderableTemplateContent(
                           effectiveTemplateType,
                           post.templateData,
                           post.courseLessons
                         ) && (
-                          <div className="my-4">
+                          <div
+                            className={
+                              flushBelowTopHeader && !showCoverImage
+                                ? 'mb-4 -mt-px'
+                                : 'my-4'
+                            }
+                          >
                             <PostTemplateRenderer
                               postId={post.id}
                               postSlug={post.slug}
@@ -958,7 +977,6 @@ export default function PostReaderClient({
                               templateData={post.templateData}
                               courseLessons={post.courseLessons}
                               pollResults={post.pollResults ?? null}
-                              compact
                               isAuthor={isAuthor}
                               jobAppliedByMe={post.jobAppliedByMe}
                               enrolledByMe={post.enrolledByMe}
@@ -971,7 +989,7 @@ export default function PostReaderClient({
                         {highlightedContentHtml &&
                           !(postType === 'job' && Boolean(post.templateData?.job)) && (
                             <div
-                              className="editorial-prose mt-6"
+                              className="editorial-prose mt-5 px-4 sm:px-5"
                               dangerouslySetInnerHTML={{ __html: highlightedContentHtml }}
                             />
                           )}
@@ -983,7 +1001,7 @@ export default function PostReaderClient({
 
               {/* Clickable Tags */}
               {post.tags.length > 0 && (
-                <div className="mt-9 pt-5 border-t border-stone-200/80 dark:border-stone-800 flex flex-wrap items-center gap-3 text-xs font-semibold text-stone-600 dark:text-stone-300">
+                <div className="mt-7 pt-5 px-4 sm:px-5 border-t border-stone-200/80 dark:border-stone-800 flex flex-wrap items-center gap-3 text-xs font-semibold text-stone-600 dark:text-stone-300">
                   {post.tags.map((tag) => (
                     <Link
                       key={tag}
@@ -997,7 +1015,13 @@ export default function PostReaderClient({
               )}
 
               {/* Bottom Action Strip: Icons and counts only */}
-              <div className="mt-4 pt-3.5 border-t border-stone-200/80 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2">
+              <div
+                className={`${
+                  post.tags.length > 0 ? 'mt-4' : 'mt-7'
+                } pt-3.5 px-4 sm:px-5 ${
+                  actionError || reportSuccessMsg ? 'pb-3' : 'pb-4 sm:pb-5'
+                } border-t border-stone-200/80 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2`}
+              >
                 <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                   <button
                     type="button"
@@ -1106,13 +1130,13 @@ export default function PostReaderClient({
               </div>
 
               {actionError && (
-                <div className="mt-4 p-3 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
+                <div className="mx-4 sm:mx-5 mb-4 sm:mb-5 p-3 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
                   {actionError}
                 </div>
               )}
 
               {reportSuccessMsg && (
-                <div className="mt-4 p-3 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 text-xs text-emerald-800 dark:text-emerald-300">
+                <div className="mx-4 sm:mx-5 mb-4 sm:mb-5 p-3 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 text-xs text-emerald-800 dark:text-emerald-300">
                   {reportSuccessMsg}
                 </div>
               )}
@@ -1121,7 +1145,7 @@ export default function PostReaderClient({
             {/* PAPER 2: Comments Section */}
             <section
               id="discussion"
-              className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] p-4 shadow-2xs"
+              className="rounded-none sm:rounded-xl border-x-0 border-t-0 border-b sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] p-4 sm:p-5 shadow-2xs"
             >
               <h2 className="text-lg font-semibold text-stone-950 dark:text-stone-50 mb-3">
                 Discussion ({post.commentsCount})

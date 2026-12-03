@@ -447,7 +447,7 @@ function ProfileContent() {
           {/* BOTTOM 2 COLUMNS: Left Filtered User Posts + Right Filter Menu */}
           <div className="flex flex-col lg:flex-row items-start gap-6">
             {/* Bottom-Left: Composer + Filtered User Content */}
-            <main className="flex-1 min-w-0 w-full order-2 lg:order-1 space-y-4">
+            <main className="flex-1 min-w-0 w-full order-2 lg:order-1 space-y-0 sm:space-y-4">
               {activeTab !== 'reposts' && activeTab !== 'drafts' && (
                 <div ref={composerRef}>
                   <InlinePostComposer
@@ -463,17 +463,17 @@ function ProfileContent() {
               )}
 
               {loadingData ? (
-                <div className="space-y-4">
+                <div className="space-y-0 sm:space-y-4">
                   {[1, 2].map((i) => (
                     <div
                       key={i}
-                      className="h-56 rounded-none sm:rounded-xl bg-white dark:bg-[#161922] border-y sm:border border-stone-200/80 dark:border-stone-800 animate-pulse"
+                      className="h-56 rounded-none sm:rounded-xl bg-white dark:bg-[#161922] border-x-0 border-t-0 border-b sm:border border-stone-200/80 dark:border-stone-800 animate-pulse"
                     />
                   ))}
                 </div>
               ) : activeTab === 'drafts' ? (
                 draftPosts.length === 0 ? (
-                  <div className="rounded-none sm:rounded-xl border-y sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] py-12 px-6 text-center shadow-2xs space-y-3">
+                  <div className="rounded-none sm:rounded-xl border-x-0 border-t-0 border-b sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] py-12 px-6 text-center shadow-2xs space-y-3">
                     <FileEdit className="w-8 h-8 text-stone-400 mx-auto" />
                     <h2 className="text-base font-semibold text-stone-950 dark:text-stone-50">
                       No drafts saved
@@ -483,11 +483,11 @@ function ProfileContent() {
                     </p>
                   </div>
                 ) : (
-                  <div className="space-y-3">
+                  <div className="space-y-0 sm:space-y-3">
                     {draftPosts.map((draft) => (
                       <div
                         key={draft.id}
-                        className="rounded-none sm:rounded-xl border-y sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs"
+                        className="rounded-none sm:rounded-xl border-x-0 border-t-0 border-b sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2 text-xs text-stone-500 dark:text-stone-400 mb-1">
@@ -537,7 +537,7 @@ function ProfileContent() {
                   </div>
                 )
               ) : activePosts.length === 0 ? (
-                <div className="rounded-none sm:rounded-xl border-y sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] py-12 px-6 text-center shadow-2xs space-y-3">
+                <div className="rounded-none sm:rounded-xl border-x-0 border-t-0 border-b sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] py-12 px-6 text-center shadow-2xs space-y-3">
                   <h2 className="text-base font-semibold text-stone-950 dark:text-stone-50">
                     No {activeTab === 'all' ? 'posts' : activeTab === 'job' ? 'jobs' : activeTab === 'course' ? 'courses' : activeTab === 'product' ? 'products' : activeTab === 'reposts' ? 'reposts' : activeTab} yet
                   </h2>
@@ -558,7 +558,7 @@ function ProfileContent() {
                   )}
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="space-y-0 sm:space-y-4">
                   {activePosts.map((post) => (
                     <FeedPostCard
                       key={post.id}

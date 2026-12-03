@@ -393,7 +393,7 @@ export default function HomeFeedClient({
         <LeftNavSidebar />
 
         {/* CENTER FEED: Compact FB/X Feed Column */}
-        <main className="flex-1 min-w-0 w-full space-y-2 sm:space-y-3">
+        <main className="flex-1 min-w-0 w-full space-y-0 sm:space-y-3">
           {/* Inline FB/X-Style Toggle Post Share Box (No Dialog) */}
           <InlinePostComposer
             mode="feed"
@@ -406,7 +406,7 @@ export default function HomeFeedClient({
           />
 
           {(activeTag || search.trim()) && (
-            <div className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-stone-600 dark:text-stone-300">
+            <div className="rounded-none sm:rounded-xl border-x-0 border-t-0 border-b sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-stone-600 dark:text-stone-300">
               <div className="flex flex-wrap items-center gap-2">
                 <span>Showing</span>
                 <span className="font-semibold text-stone-950 dark:text-stone-50 tabular-nums">
@@ -444,17 +444,17 @@ export default function HomeFeedClient({
           )}
 
           {error && (
-            <div className="rounded-xl border border-red-200 dark:border-red-900 bg-white dark:bg-[#161922] p-4 text-sm text-red-700 dark:text-red-400">
+            <div className="rounded-none sm:rounded-xl border-x-0 border-t-0 border-b sm:border border-red-200 dark:border-red-900 bg-white dark:bg-[#161922] p-4 text-sm text-red-700 dark:text-red-400">
               {error}
             </div>
           )}
 
           {loading ? (
-            <div className="space-y-5">
+            <div className="space-y-0 sm:space-y-5">
               {[1, 2, 3].map((idx) => (
                 <div
                   key={idx}
-                  className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] shadow-2xs overflow-hidden animate-pulse"
+                  className="rounded-none sm:rounded-xl border-x-0 border-t-0 border-b sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] shadow-2xs overflow-hidden animate-pulse"
                 >
                   <div className="px-5 pt-4 pb-3 flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -490,7 +490,7 @@ export default function HomeFeedClient({
               ))}
             </div>
           ) : posts.length === 0 ? (
-            <div className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] p-10 text-center">
+            <div className="rounded-none sm:rounded-xl border-x-0 border-t-0 border-b sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] p-10 text-center">
               <h2 className="text-xl font-semibold text-stone-900 dark:text-stone-100 mb-2">
                 {feedTab === 'following'
                   ? user

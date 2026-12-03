@@ -225,7 +225,7 @@ export default function TypeFeedClient({
       <div className="flex flex-col lg:flex-row items-start gap-6">
         <LeftNavSidebar />
 
-        <main className="flex-1 min-w-0 w-full space-y-3">
+        <main className="flex-1 min-w-0 w-full space-y-0 sm:space-y-3">
           {/* Inline Composer for Jobs / Market */}
           {feedType !== 'course' && (
             <InlinePostComposer
@@ -243,16 +243,16 @@ export default function TypeFeedClient({
           )}
 
           {loading ? (
-            <div className="space-y-3">
+            <div className="space-y-0 sm:space-y-3">
               {[1, 2, 3].map((i) => (
                 <div
                   key={i}
-                  className="h-52 rounded-xl bg-white dark:bg-[#161922] border border-stone-200/80 dark:border-stone-800 animate-pulse"
+                  className="h-52 rounded-none sm:rounded-xl bg-white dark:bg-[#161922] border-x-0 border-t-0 border-b sm:border border-stone-200/80 dark:border-stone-800 animate-pulse"
                 />
               ))}
             </div>
           ) : posts.length === 0 ? (
-            <div className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] py-12 px-6 text-center space-y-2 shadow-2xs">
+            <div className="rounded-none sm:rounded-xl border-x-0 border-t-0 border-b sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] py-12 px-6 text-center space-y-2 shadow-2xs">
               <HeaderIcon className="w-9 h-9 text-stone-400 mx-auto" />
               <h2 className="text-base font-semibold text-stone-950 dark:text-stone-50">
                 {meta.emptyTitle}
@@ -262,7 +262,7 @@ export default function TypeFeedClient({
               </p>
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-0 sm:space-y-3">
               {posts.map((post) => (
                 <FeedPostCard
                   key={post.id}

@@ -215,7 +215,7 @@ export default function FeedCollectionClient({
         <LeftNavSidebar />
 
         <main className="flex-1 min-w-0 w-full space-y-0 sm:space-y-5">
-          <div className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] px-5 py-4 shadow-2xs flex items-center justify-between gap-3">
+          <div className="rounded-none sm:rounded-xl border-x-0 border-t-0 border-b sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] px-5 py-4 shadow-2xs flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <span className="w-9 h-9 rounded-lg bg-[#9a3412]/10 dark:bg-[#ea8c55]/15 text-[#9a3412] dark:text-[#ea8c55] inline-flex items-center justify-center shrink-0">
                 <EmptyIcon className="w-4.5 h-4.5" />
@@ -247,16 +247,16 @@ export default function FeedCollectionClient({
               </Button>
             </div>
           ) : loading ? (
-            <div className="space-y-4">
+            <div className="space-y-0 sm:space-y-4">
               {[1, 2, 3].map((i) => (
                 <div
                   key={i}
-                  className="h-56 rounded-xl bg-white dark:bg-[#161922] border border-stone-200/80 dark:border-stone-800 animate-pulse"
+                  className="h-56 rounded-none sm:rounded-xl bg-white dark:bg-[#161922] border-x-0 border-t-0 border-b sm:border border-stone-200/80 dark:border-stone-800 animate-pulse"
                 />
               ))}
             </div>
           ) : posts.length === 0 ? (
-            <div className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] py-14 px-6 text-center space-y-3 shadow-2xs">
+            <div className="rounded-none sm:rounded-xl border-x-0 border-t-0 border-b sm:border border-stone-200/80 dark:border-stone-800 bg-white dark:bg-[#161922] py-14 px-6 text-center space-y-3 shadow-2xs">
               <EmptyIcon className="w-9 h-9 text-stone-400 mx-auto" />
               <h2 className="text-base font-semibold text-stone-950 dark:text-stone-50">
                 {meta.emptyTitle}
@@ -269,7 +269,7 @@ export default function FeedCollectionClient({
               </Button>
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-0 sm:space-y-3">
               {posts.map((post) => (
                 <FeedPostCard
                   key={post.id}

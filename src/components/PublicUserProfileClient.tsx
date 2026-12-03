@@ -454,7 +454,7 @@ export default function PublicUserProfileClient({
           {/* BOTTOM 2 COLUMNS: Left Filtered User Posts + Right Filter Menu */}
           <div className="flex flex-col lg:flex-row items-start gap-6">
             {/* Bottom-Left: Composer + Filtered User Content */}
-            <main className="flex-1 min-w-0 w-full order-2 lg:order-1 space-y-4">
+            <main className="flex-1 min-w-0 w-full order-2 lg:order-1 space-y-0 sm:space-y-4">
 
           {/* Top Inline Toggle Share Post Box (Only on logged-in user's own profile) */}
           {isOwnProfile && (
