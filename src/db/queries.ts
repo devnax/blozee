@@ -1853,6 +1853,101 @@ async function applyViewerFlagsToPosts(
   return attachPollResults(flagged, viewerId);
 }
 
+interface ViewerDiscoverSignals {
+  followingIds: number[];
+  secondDegreeIds: number[];
+  preferredTags: string[];
+  preferredCategories: string[];
+}
+
+function escapeSqlLike(raw: string): string {
+  return raw.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+}
+
+async function getViewerDiscoverSignals(
+  viewerId: number
+): Promise<ViewerDiscoverSignals> {
+  const res = await db.execute(sql`
+    SELECT
+      COALESCE(
+        (SELECT array_agg(uf.following_id) FROM user_follows uf WHERE uf.follower_id = ${viewerId}),
+        ARRAY[]::int[]
+      ) AS following_ids,
+      COALESCE(
+        (
+          SELECT array_agg(DISTINCT uf2.following_id)
+          FROM user_follows uf1
+          JOIN user_follows uf2 ON uf1.following_id = uf2.follower_id
+          WHERE uf1.follower_id = ${viewerId}
+            AND uf2.following_id <> ${viewerId}
+            AND uf2.following_id NOT IN (SELECT following_id FROM user_follows WHERE follower_id = ${viewerId})
+          LIMIT 200
+        ),
+        ARRAY[]::int[]
+      ) AS second_degree_ids,
+      COALESCE(
+        (
+          SELECT array_agg(tag ORDER BY score DESC)
+          FROM (
+            SELECT pt.tag, COUNT(*)::int AS score
+            FROM post_tags pt
+            WHERE pt.post_id IN (
+              SELECT post_id FROM post_likes WHERE user_id = ${viewerId}
+              UNION ALL
+              SELECT post_id FROM saved_posts WHERE user_id = ${viewerId}
+            )
+            GROUP BY pt.tag
+            ORDER BY score DESC
+            LIMIT 25
+          ) t
+        ),
+        ARRAY[]::text[]
+      ) AS preferred_tags,
+      COALESCE(
+        (
+          SELECT array_agg(meta_value ORDER BY score DESC)
+          FROM (
+            SELECT pm.meta_value, COUNT(*)::int AS score
+            FROM post_metas pm
+            WHERE pm.meta_key = 'category'
+              AND pm.meta_value <> ''
+              AND pm.post_id IN (
+                SELECT post_id FROM post_likes WHERE user_id = ${viewerId}
+                UNION ALL
+                SELECT post_id FROM saved_posts WHERE user_id = ${viewerId}
+              )
+            GROUP BY pm.meta_value
+            ORDER BY score DESC
+            LIMIT 8
+          ) c
+        ),
+        ARRAY[]::text[]
+      ) AS preferred_categories
+  `);
+
+  const row = (res.rows?.[0] ?? {}) as {
+    following_ids?: unknown;
+    second_degree_ids?: unknown;
+    preferred_tags?: unknown;
+    preferred_categories?: unknown;
+  };
+  const toNumList = (val: unknown) =>
+    Array.isArray(val)
+      ? val.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0)
+      : [];
+  const toStrList = (val: unknown) =>
+    Array.isArray(val)
+      ? val.map((s) => String(s || '').trim()).filter(Boolean)
+      : [];
+
+  return {
+    followingIds: toNumList(row.following_ids),
+    secondDegreeIds: toNumList(row.second_degree_ids).slice(0, 200),
+    preferredTags: toStrList(row.preferred_tags),
+    preferredCategories: toStrList(row.preferred_categories),
+  };
+}
+
 export async function listPublishedPostsFeed(options: {
   category?: string;
   tag?: string;
@@ -1909,6 +2004,7 @@ export async function listPublishedPostsFeed(options: {
 
     const conditions = [
       eq(posts.status, 'published'),
+      eq(users.isSuspended, false),
       or(isNull(posts.scheduledAt), sql`${posts.scheduledAt} <= NOW()`)!,
     ];
 
@@ -1937,48 +2033,6 @@ export async function listPublishedPostsFeed(options: {
       );
     }
 
-    // Discover feed: show user's friends (following) and friends of friends posts when the user has a network with posts
-    let restrictDiscoverToNetwork = false;
-    if (
-      effectiveSort === 'hot' &&
-      options.viewerId &&
-      !filterType &&
-      !options.tag?.trim() &&
-      !options.search?.trim()
-    ) {
-      const networkCheck = await db.execute(sql`
-        SELECT 1
-        FROM posts p
-        WHERE p.status = 'published'
-          AND (
-            p.author_id = ${options.viewerId}
-            OR p.author_id IN (SELECT following_id FROM user_follows WHERE follower_id = ${options.viewerId})
-            OR p.author_id IN (
-              SELECT uf2.following_id
-              FROM user_follows uf1
-              JOIN user_follows uf2 ON uf1.following_id = uf2.follower_id
-              WHERE uf1.follower_id = ${options.viewerId}
-            )
-          )
-        LIMIT 1
-      `);
-      if ((networkCheck.rows?.length ?? 0) > 0) {
-        restrictDiscoverToNetwork = true;
-        conditions.push(
-          sql`(
-            ${posts.authorId} = ${options.viewerId}
-            OR ${posts.authorId} IN (SELECT following_id FROM user_follows WHERE follower_id = ${options.viewerId})
-            OR ${posts.authorId} IN (
-              SELECT uf2.following_id
-              FROM user_follows uf1
-              JOIN user_follows uf2 ON uf1.following_id = uf2.follower_id
-              WHERE uf1.follower_id = ${options.viewerId}
-            )
-          )`
-        );
-      }
-    }
-
     if (options.category && options.category !== 'All') {
       conditions.push(
         sql`EXISTS (SELECT 1 FROM post_metas pm WHERE pm.post_id = ${posts.id} AND pm.meta_key = 'category' AND pm.meta_value = ${options.category})`
@@ -1986,54 +2040,89 @@ export async function listPublishedPostsFeed(options: {
     }
 
     if (options.tag?.trim()) {
-      const normalizedTag = options.tag.trim().toLowerCase();
+      const normalizedTag = options.tag.trim().replace(/^#+/, '').toLowerCase();
       conditions.push(
         sql`EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = ${posts.id} AND pt.tag = ${normalizedTag})`
       );
     }
 
-    const hasSearch = Boolean(options.search?.trim());
+    const trimmedSearch = options.search?.trim() || '';
+    const hasSearch = Boolean(trimmedSearch);
     if (hasSearch) {
-      const q = `%${options.search!.trim()}%`;
+      const escaped = escapeSqlLike(trimmedSearch);
+      const q = `%${escaped}%`;
+      const tagQ = `%${escapeSqlLike(trimmedSearch.replace(/^#+/, '').toLowerCase())}%`;
+      const userQ = `%${escapeSqlLike(trimmedSearch.replace(/^@+/, ''))}%`;
       conditions.push(
         or(
-          ilike(posts.content, q),
-          ilike(users.displayName, q),
-          sql`EXISTS (SELECT 1 FROM post_metas pm WHERE pm.post_id = ${posts.id} AND pm.meta_key IN ('title', 'subtitle', 'excerpt', 'category', 'job_json', 'products_json') AND pm.meta_value ILIKE ${q})`,
-          sql`EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = ${posts.id} AND pt.tag ILIKE ${q})`
+          sql`${posts.content} ILIKE ${q} ESCAPE '\\'`,
+          sql`${users.displayName} ILIKE ${userQ} ESCAPE '\\'`,
+          sql`${users.username} ILIKE ${userQ} ESCAPE '\\'`,
+          sql`EXISTS (SELECT 1 FROM post_metas pm WHERE pm.post_id = ${posts.id} AND pm.meta_key IN ('title', 'subtitle', 'excerpt', 'category', 'job_json', 'products_json') AND pm.meta_value ILIKE ${q} ESCAPE '\\')`,
+          sql`EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = ${posts.id} AND pt.tag ILIKE ${tagQ} ESCAPE '\\')`
         )!
       );
     }
 
-    const hotScoreExpr = sql`(COALESCE(${postCounts.likesCount}, 0) * 4 + COALESCE(${postCounts.commentsCount}, 0) * 6 + COALESCE(${postCounts.repostsCount}, 0) * 5 + COALESCE(${postCounts.viewsCount}, 0))`;
-    const trendingScoreExpr = sql`(COALESCE(${postCounts.likesCount}, 0) * 5 + COALESCE(${postCounts.commentsCount}, 0) * 8 + COALESCE(${postCounts.repostsCount}, 0) * 10 + COALESCE(${postCounts.viewsCount}, 0))`;
+    const viewerSignals: ViewerDiscoverSignals | null =
+      options.viewerId && effectiveSort === 'hot' && !filterType
+        ? await getViewerDiscoverSignals(options.viewerId)
+        : null;
+
+    const ageHoursExpr = sql`GREATEST(EXTRACT(EPOCH FROM (NOW() - ${posts.publishedAt})) / 3600.0, 0.0)`;
+    const baseEngagementExpr = sql`(COALESCE(${postCounts.likesCount}, 0) * 4.0 + COALESCE(${postCounts.commentsCount}, 0) * 6.0 + COALESCE(${postCounts.repostsCount}, 0) * 5.0 + COALESCE(${postCounts.viewsCount}, 0) * 0.25)`;
+    const qualityBoostExpr = sql`(12.0 + CASE WHEN ${users.emailVerified} THEN 3.0 ELSE 0.0 END + CASE WHEN EXISTS (SELECT 1 FROM post_medias pm WHERE pm.post_id = ${posts.id}) THEN 4.0 ELSE 0.0 END)`;
+    const guestDiscoverScoreExpr = sql`((${baseEngagementExpr} + ${qualityBoostExpr}) / POWER(${ageHoursExpr} + 2.0, 1.35))`;
+
+    let personalizedDiscoverScoreExpr = guestDiscoverScoreExpr;
+    if (options.viewerId && viewerSignals) {
+      const networkMultiplierExpr =
+        viewerSignals.followingIds.length > 0 && viewerSignals.secondDegreeIds.length > 0
+          ? sql`CASE WHEN ${posts.authorId} IN (${sql.join(viewerSignals.followingIds.map((id) => sql`${id}`), sql`, `)}) THEN 2.2 WHEN ${posts.authorId} IN (${sql.join(viewerSignals.secondDegreeIds.map((id) => sql`${id}`), sql`, `)}) THEN 1.35 ELSE 1.0 END`
+          : viewerSignals.followingIds.length > 0
+            ? sql`CASE WHEN ${posts.authorId} IN (${sql.join(viewerSignals.followingIds.map((id) => sql`${id}`), sql`, `)}) THEN 2.2 ELSE 1.0 END`
+            : viewerSignals.secondDegreeIds.length > 0
+              ? sql`CASE WHEN ${posts.authorId} IN (${sql.join(viewerSignals.secondDegreeIds.map((id) => sql`${id}`), sql`, `)}) THEN 1.35 ELSE 1.0 END`
+              : sql`1.0`;
+
+      const networkAdditiveExpr =
+        viewerSignals.followingIds.length > 0
+          ? sql`CASE WHEN ${posts.authorId} IN (${sql.join(viewerSignals.followingIds.map((id) => sql`${id}`), sql`, `)}) THEN 6.0 ELSE 0.0 END`
+          : sql`0.0`;
+
+      const tagBoostExpr =
+        viewerSignals.preferredTags.length > 0
+          ? sql`CASE WHEN EXISTS (SELECT 1 FROM post_tags pt WHERE pt.post_id = ${posts.id} AND pt.tag IN (${sql.join(viewerSignals.preferredTags.map((t) => sql`${t}`), sql`, `)})) THEN 6.0 ELSE 0.0 END`
+          : sql`0.0`;
+
+      const categoryBoostExpr =
+        viewerSignals.preferredCategories.length > 0
+          ? sql`CASE WHEN EXISTS (SELECT 1 FROM post_metas pm WHERE pm.post_id = ${posts.id} AND pm.meta_key = 'category' AND pm.meta_value IN (${sql.join(viewerSignals.preferredCategories.map((c) => sql`${c}`), sql`, `)})) THEN 3.5 ELSE 0.0 END`
+          : sql`0.0`;
+
+      const ownFreshBoostExpr = sql`CASE WHEN ${posts.authorId} = ${options.viewerId} AND ${ageHoursExpr} <= 2.0 THEN 15.0 ELSE 0.0 END`;
+      const seenDemotionExpr = sql`CASE WHEN EXISTS (SELECT 1 FROM post_likes pl WHERE pl.post_id = ${posts.id} AND pl.user_id = ${options.viewerId}) THEN 0.55 ELSE 1.0 END`;
+
+      personalizedDiscoverScoreExpr = sql`((${guestDiscoverScoreExpr} * ${networkMultiplierExpr} + (${networkAdditiveExpr} + ${tagBoostExpr} + ${categoryBoostExpr} + ${ownFreshBoostExpr}) / POWER(${ageHoursExpr} + 2.0, 1.1)) * ${seenDemotionExpr})`;
+    }
+
+    const trendingScoreExpr = sql`((COALESCE(${postCounts.likesCount}, 0) * 5.0 + COALESCE(${postCounts.commentsCount}, 0) * 8.0 + COALESCE(${postCounts.repostsCount}, 0) * 10.0 + COALESCE(${postCounts.viewsCount}, 0) * 0.25 + 4.0) / POWER(${ageHoursExpr} + 2.0, 1.15))`;
     const orderClauses =
       effectiveSort === 'latest' || effectiveSort === 'following' || filterType
         ? [desc(posts.publishedAt)]
         : effectiveSort === 'trending'
           ? [desc(trendingScoreExpr), desc(posts.publishedAt)]
           : options.viewerId
-            ? [
-                desc(
-                  sql`CASE WHEN ${posts.authorId} = ${options.viewerId} OR EXISTS (SELECT 1 FROM user_follows uf WHERE uf.follower_id = ${options.viewerId} AND uf.following_id = ${posts.authorId}) THEN 2 WHEN ${restrictDiscoverToNetwork} THEN 1 ELSE 0 END`
-                ),
-                desc(posts.publishedAt),
-                desc(hotScoreExpr),
-              ]
-            : [desc(hotScoreExpr), desc(posts.publishedAt)];
+            ? [desc(personalizedDiscoverScoreExpr), desc(posts.publishedAt)]
+            : [desc(guestDiscoverScoreExpr), desc(posts.publishedAt)];
 
     const whereExpr = and(...conditions);
 
-    const countQuery = hasSearch
-      ? db
-          .select({ count: sql<number>`count(*)` })
-          .from(posts)
-          .innerJoin(users, eq(posts.authorId, users.id))
-          .where(whereExpr)
-      : db
-          .select({ count: sql<number>`count(*)` })
-          .from(posts)
-          .where(whereExpr);
+    const countQuery = db
+      .select({ count: sql<number>`count(*)` })
+      .from(posts)
+      .innerJoin(users, eq(posts.authorId, users.id))
+      .where(whereExpr);
 
     const [categoryCounts, countRows, rows] = await Promise.all([
       getCategoryCountsCached(),
